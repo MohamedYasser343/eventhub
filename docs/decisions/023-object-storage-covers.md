@@ -1,6 +1,6 @@
 # ADR-023: Event covers in S3-compatible object storage, streamed through the API
 
-Status: Proposed (awaiting owner confirmation)
+Status: Accepted (owner confirmed 2026-11-29)
 Date: 2026-11-29
 Related lecture: [24 — Object Storage, Part 1](../lectures/24-object-storage.md)
 

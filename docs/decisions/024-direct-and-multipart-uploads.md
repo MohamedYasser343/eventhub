@@ -1,6 +1,6 @@
 # ADR-024: Direct (presigned) and multipart uploads with server-side verification
 
-Status: Proposed (awaiting owner confirmation)
+Status: Accepted (owner confirmed 2026-11-29)
 Date: 2026-11-29
 Related lecture: [25 — Object Storage, Part 2](../lectures/25-object-storage-part2.md); builds on [ADR-023](023-object-storage-covers.md)
 

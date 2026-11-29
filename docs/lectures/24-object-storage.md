@@ -187,7 +187,7 @@ Sources:
 
 ## Implementation evidence (coding agent)
 
-Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-023](../decisions/023-object-storage-covers.md) (proposed). Environment: Node v24.22.1, PostgreSQL 17 and RustFS (digest-pinned image) in local Docker on one Linux machine, loopback; synthetic data only.
+Status: implemented and verified by the commands below; **owner confirmed 2026-11-29**. Date: 2026-11-29. Decision record: [ADR-023](../decisions/023-object-storage-covers.md) (accepted). Environment: Node v24.22.1, PostgreSQL 17 and RustFS (digest-pinned image) in local Docker on one Linux machine, loopback; synthetic data only.
 
 ### What was built
 - `docker-compose.yml`: `object-storage` service (RustFS, loopback port 56390, no console, named volume, credentials from `backend/.env`). `.env.example` documents `S3_*`, `TEST_S3_*`, `COVER_MAX_BYTES`.
@@ -243,4 +243,4 @@ Between "bytes stored" and "READY committed" a process crash or an unreachable d
 - [x] Implementation or reproducible experiment.
 - [x] Acceptance criteria demonstrated (see table; items listed under "Not done" are the exceptions).
 - [x] Negative cases and regression checks as applicable.
-- [ ] Implementation progress updated and learner confirmed (awaiting owner).
+- [x] Implementation progress updated and learner confirmed (owner confirmed 2026-11-29).

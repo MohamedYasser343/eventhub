@@ -193,7 +193,7 @@ Proposed route names (adapt to code, not existing contract claims): POST /upload
 
 ## Implementation evidence (coding agent)
 
-Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-024](../decisions/024-direct-and-multipart-uploads.md) (proposed). Prerequisite: lecture 24 implemented first (commit `feat(lecture-24)`, [evidence](24-object-storage.md#implementation-evidence-coding-agent)). Environment: Node v24.22.1, PostgreSQL 17 and RustFS in local Docker, loopback, synthetic data only.
+Status: implemented and verified by the commands below; **owner confirmed 2026-11-29**. Date: 2026-11-29. Decision record: [ADR-024](../decisions/024-direct-and-multipart-uploads.md) (accepted). Prerequisite: lecture 24 implemented first (commit `feat(lecture-24)`, [evidence](24-object-storage.md#implementation-evidence-coding-agent)). Environment: Node v24.22.1, PostgreSQL 17 and RustFS in local Docker, loopback, synthetic data only.
 
 ### What was built
 - `migrations/009_direct_uploads.sql` extends the existing `assets` table (no parallel model): `mode`, `kind='lab'`, status `ABORTED`, the client's claim, multipart plan, `staging_key`, finalize lease.
@@ -241,4 +241,4 @@ The honest reading: direct upload removes the API's **egress** and the client-by
 - [x] Implementation or reproducible experiment.
 - [x] Acceptance criteria demonstrated (exceptions listed above).
 - [x] Negative cases and regression checks as applicable.
-- [ ] Implementation progress updated and learner confirmed (awaiting owner).
+- [x] Implementation progress updated and learner confirmed (owner confirmed 2026-11-29).
