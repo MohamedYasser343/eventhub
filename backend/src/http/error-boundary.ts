@@ -1,4 +1,5 @@
 import { isDbUnavailable } from "../db/pool.ts";
+import { StorageUnavailableError } from "../storage/object-store.ts";
 import { log } from "../observability/logger.ts";
 import { sendJson } from "./app.ts";
 import type { RouteContext } from "./app.ts";
@@ -22,8 +23,10 @@ export function createErrorBoundary(emit?: ErrorLog): Middleware<RouteContext> {
     try {
       await next();
     } catch (err) {
-      const unavailable = isDbUnavailable(err);
-      const kind = unavailable ? "db-unavailable" : "unexpected";
+      // Lecture 24: object storage is a dependency like PostgreSQL: unreachable/timeout/5xx is "try again", not a bug.
+      const storageDown = err instanceof StorageUnavailableError;
+      const unavailable = storageDown || isDbUnavailable(err);
+      const kind = storageDown ? "storage-unavailable" : unavailable ? "db-unavailable" : "unexpected";
       const name = err instanceof Error ? err.name : "unknown";
       // Logged ONCE, here, with request id/trace id from the request scope. Name only: no message, SQL or stack.
       if (emit) emit({ requestId: ctx.requestId, level: "error", kind, error: name });
