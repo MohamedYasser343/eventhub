@@ -104,14 +104,14 @@ test("migrations rebuild the schema in an empty database and re-running applies 
   url.pathname = `/${name}`;
   const fresh = new pg.Pool({ connectionString: url.toString(), max: 2 });
   try {
-    assert.deepEqual(await migrate(fresh), ["001_users_events.sql", "002_notification_lab.sql", "003_event_name_fts.sql", "004_event_name_trgm.sql", "005_sessions.sql", "006_rate_limits.sql", "007_bookings.sql", "008_assets.sql"]);
+    assert.deepEqual(await migrate(fresh), ["001_users_events.sql", "002_notification_lab.sql", "003_event_name_fts.sql", "004_event_name_trgm.sql", "005_sessions.sql", "006_rate_limits.sql", "007_bookings.sql", "008_assets.sql", "009_direct_uploads.sql"]);
     assert.deepEqual(await migrate(fresh), [], "second run is a no-op");
     const tables = (await fresh.query<{ t: string }>("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.t);
     assert.deepEqual(tables, ["assets", "bookings", "events", "mock_provider_sent", "notification_deliveries", "rate_limits", "schema_migrations", "sessions", "users"]);
     // concurrent runners serialize on the advisory lock
     await fresh.query("DROP TABLE assets, bookings, events, sessions, rate_limits, users, notification_deliveries, mock_provider_sent, schema_migrations; DROP FUNCTION set_updated_at()");
     const runs = await Promise.all([migrate(fresh), migrate(fresh)]);
-    assert.equal(runs.flat().length, 8, "exactly one runner applied each file (8 files, no double application)");
+    assert.equal(runs.flat().length, 9, "exactly one runner applied each file (9 files, no double application)");
     await fresh.query("UPDATE schema_migrations SET checksum = 'tampered'");
     await assert.rejects(migrate(fresh), /modified after being applied/);
   } finally {

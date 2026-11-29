@@ -25,3 +25,11 @@ test("storage config: problems name KEYS and never print values (the secret key 
     });
   }
 });
+
+test("storage config (lecture 25): signed-URL lifetimes, quota and lab ceiling have safe defaults and bounds", () => {
+  const c = parseStorageConfig(good)!;
+  assert.deepEqual([c.uploadUrlTtlSeconds, c.downloadUrlTtlSeconds, c.uploadIntentTtlSeconds, c.uploadMaxActive, c.labMaxBytes], [300, 60, 3600, 5, 256 * 1024 * 1024]);
+  for (const bad of [{ UPLOAD_URL_TTL_SECONDS: "0" }, { UPLOAD_URL_TTL_SECONDS: "99999" }, { DOWNLOAD_URL_TTL_SECONDS: "" }, { UPLOAD_MAX_ACTIVE: "0" }, { LAB_MAX_BYTES: "1" }, { UPLOAD_INTENT_TTL_SECONDS: "5" }]) {
+    assert.throws(() => parseStorageConfig({ ...good, ...bad }), ConfigError, JSON.stringify(bad));
+  }
+});

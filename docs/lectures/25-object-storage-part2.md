@@ -191,11 +191,54 @@ Proposed route names (adapt to code, not existing contract claims): POST /upload
 - [x] Concepts, limitations, discussion and assignment documented.
 - [x] Learning status to be recorded independently in docs/PROGRESS.md as part of this documentation update.
 
-## Implementation evidence (coding agent; initially pending)
+## Implementation evidence (coding agent)
 
-No implementation or tests were performed in the documentation session.
+Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-024](../decisions/024-direct-and-multipart-uploads.md) (proposed). Prerequisite: lecture 24 implemented first (commit `feat(lecture-24)`, [evidence](24-object-storage.md#implementation-evidence-coding-agent)). Environment: Node v24.22.1, PostgreSQL 17 and RustFS in local Docker, loopback, synthetic data only.
 
-- [ ] Implementation or reproducible experiment.
-- [ ] Acceptance criteria demonstrated.
-- [ ] Negative cases and regression checks as applicable.
-- [ ] Implementation progress updated and learner confirmed.
+### What was built
+- `migrations/009_direct_uploads.sql` extends the existing `assets` table (no parallel model): `mode`, `kind='lab'`, status `ABORTED`, the client's claim, multipart plan, `staging_key`, finalize lease.
+- `src/storage/object-store.ts`: copy (create-only), multipart control (create / ListParts / complete / abort / list open uploads), presigned PUT / part / GET (content type and length are **signed**), lifecycle rules.
+- `src/modules/assets/uploads.ts` + `uploads-controller.ts`: `POST /uploads/init`, `POST /uploads/:id/parts`, `GET /uploads/:id`, `POST /uploads/:id/complete`, `DELETE /uploads/:id`, `GET /assets/:id/download` (under `/api/v1`). Reconciliation extended (multipart, staging, stragglers). New config keys in `.env.example`. Scripts: `experiment:upload-lab`, `storage:init` (now also lifecycle).
+- Proposed defaults applied (change if you disagree): signed upload URL 300 s, download URL 60 s, 8 MiB parts, 5 unfinished uploads per user, lab ceiling 256 MiB, intent expiry 1 h.
+
+### Acceptance criteria
+| Criterion | Evidence |
+| --- | --- |
+| Owner gets a scoped signed URL; unauthenticated / wrong-owner cannot init, sign, inspect, finalize, abort or download | `test/uploads.test.ts`: 401 on all six routes; attendee and other organizer 403 on init; another user gets 404 on inspect/sign/complete/abort and on lab download (state unchanged); covers of public events are readable by any authenticated user |
+| Direct valid cover; API does not carry the bytes; bad/oversized/unsupported rejected; READY bytes protected from URL replay | single-upload tests: init returns no bytes, the client PUTs to storage, the API only reads for verification; checksum mismatch, text renamed to PNG, nothing uploaded, wrong length and wrong content type (refused by the signature) all end FAILED/refused with the old cover intact; replaying the still-valid URL after READY lands on staging and the served cover is unchanged; swapping staging before finalize is caught (the copy is what is verified) |
+| 64 MiB multipart, bounded concurrency, interrupt, resume only missing parts, integrity, invalid plan, missing/wrong ETag | `npm run experiment:upload-lab` (below) and tests on a 20 MiB object (3 parts): concurrency 2, ListParts-driven resume, bad plan (0, 4, empty, 1.5, 21 numbers, unknown key) 422, different file 409 `FILE_MISMATCH`, missing part / unknown part / wrong ETag 422 and the upload stays PENDING and can still finish, wrong-length part refused by storage, corrupted part caught by the final SHA-256 |
+| Short-lived URL expires; renewal; wrong key/method; no credentials in client output/logs | 1 s URL refused after 2.5 s (403); a tampered key and a GET on a PUT URL refused (403); multipart part URLs are re-signed per request; responses never contain the secret key, nothing signed is stored, captured request/job logs contain no `X-Amz`/signature/secret |
+| Repeat finalize safe; storage-complete then DB/crash recovered by verifying the expected object; old cover preserved | concurrent finalize x6: one READY, one attachment; repeat returns the same asset; DB failure after copy (single) and a crash right after `CompleteMultipartUpload` (multipart, the upload id is already consumed) are both recovered by the retry that re-verifies the existing object; the previous cover is served throughout |
+| Abort and state-aware cleanup; lifecycle; orphan cleanup | abort is idempotent, refuses READY, makes later part URLs useless, releases the parts (open-upload list empty); 12 abort-vs-complete races end consistently (READY with its object, or ABORTED with none); reconciliation aborts expired uploads, aborts stragglers with no live row, deletes staging orphans, and leaves live uploads and READY objects alone. Lifecycle rules are accepted and read back by RustFS; **enforcement was not verified** (needs days), so reconciliation does the explicit abort |
+| Private GET, 206, 416, byte-level checks | test and lab: whole object SHA-256 identical; `Range: bytes=1000-1999` gives 206 with `Content-Range: bytes 1000-1999/N` and exactly those bytes; a range past the end gives 416 (this provider sends **no** `Content-Range`, unlike the RFC suggestion) |
+| Matched comparison with actual numbers | below |
+| Regression | below |
+
+### `npm run experiment:upload-lab` (real API process, 64 MiB, 8 parts of 8 MiB, concurrency 3)
+Crash after 4 confirmed parts (6 had landed because parts already in flight finish): the server reported `uploaded=[1..6] missing=[7,8]`; a different file was refused (`409 FILE_MISMATCH`); only the 2 missing parts (16 of 64 MiB) were sent; completing with a wrong ETag gave `422 etag-mismatch` without burning the upload; the real list gave `200 READY` with the server-verified SHA-256 equal to the local file (finalize 494 ms); signed GET returned 67,108,864 identical bytes; range 206 matched byte for byte; range past the end gave 416. API process cost for the whole upload: **read 64.0 MiB, wrote 0.0 MiB**, peak RSS 248 MiB (includes startup), 1.8 s end to end. The client script holds no storage credentials and its output does not contain the secret key.
+
+### Proxied vs direct, matched (`npm run experiment:upload-memory`, 8 x 64 MiB, two runs; validation traffic included)
+| Mode | Peak RSS (idle ~100 MiB) | API read / wrote | Time |
+| --- | --- | --- | --- |
+| buffer | 1059 / 1062 MiB | 512 / 512 MiB | 2.5-2.7 s |
+| stream | 162 / 186 MiB | 512 / 512 MiB | 2.2-2.9 s |
+| direct + API verification read | 218 / 235 MiB | 512 / **0** MiB | 2.8-3.3 s |
+
+The honest reading: direct upload removes the API's **egress** and the client-bytes path through its sockets, but because finalize re-reads the whole object to hash it, ingress is the same as streaming and memory is slightly higher. The saving appears only if verification is cheaper than a full read (provider checksums, sampling), which is deferred. Without verification the earlier lecture 24 table showed ~0 / ~0 for the data path. Runs shared one machine with the load generator and RustFS; times are noisy and not a ranking. Not measured: CDN behaviour, real network, large concurrent multipart counts.
+
+### Commands run
+- `npm run typecheck`: clean.
+- `npm test`: **402 tests; 402 pass on the final full run** (381 before this lecture; 21 new: 20 in `test/uploads.test.ts`, 1 config). One earlier full run had 401/402 with a timing-sensitive jobs test (`provider slower than the processing timeout...`); that file passes alone (17/17) and the next full run was 402/402. Same class as the flaky restart test noted in lecture 23. The migration-list test was updated for 009.
+- `npm run migrate`, `npm run storage:init`, `npm run experiment:upload-lab`, `npm run experiment:upload-memory`, `npm run experiment:s3-probe` (now also checks that signed `Content-Length`/`Content-Type` are enforced: 403 on mismatch).
+
+### Not done / limitations
+- No browser CORS configuration on the bucket, no real-provider IAM, CDN, private cache keys, HLS/DASH or transcoding (deferred by the note); the lab object is not a product feature.
+- Lifecycle enforcement, `If-None-Match` copy semantics and ranges were verified on RustFS only.
+- Single-upload URLs are not renewed by an endpoint (re-init or presign again); multipart part URLs are re-signed on demand.
+- Request bodies are capped at 16 KiB, which bounds the part list (about 250 parts).
+- Process shutdown during finalize relies on the lease takeover (a retry re-verifies); no dedicated shutdown test.
+
+- [x] Implementation or reproducible experiment.
+- [x] Acceptance criteria demonstrated (exceptions listed above).
+- [x] Negative cases and regression checks as applicable.
+- [ ] Implementation progress updated and learner confirmed (awaiting owner).

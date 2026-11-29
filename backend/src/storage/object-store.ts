@@ -1,8 +1,10 @@
 import { Readable } from "node:stream";
 import {
-  CopyObjectCommand, CreateBucketCommand, DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand,
-  ListObjectsV2Command, PutObjectCommand, S3Client,
+  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand, CreateBucketCommand, CreateMultipartUploadCommand,
+  DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, ListMultipartUploadsCommand, ListObjectsV2Command,
+  ListPartsCommand, PutBucketLifecycleConfigurationCommand, PutObjectCommand, S3Client, UploadPartCommand,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { StorageConfig } from "../config.ts";
 
 // Lecture 24: the smallest useful storage adapter (put / get / head / delete + list for reconciliation).
@@ -21,6 +23,14 @@ export class PreconditionFailedError extends Error {
   constructor() {
     super("precondition failed");
     this.name = "PreconditionFailedError";
+  }
+}
+
+/** The multipart upload id is unknown to the store (never existed, already completed or aborted). */
+export class NoSuchUploadError extends Error {
+  constructor() {
+    super("no such multipart upload");
+    this.name = "NoSuchUploadError";
   }
 }
 
@@ -46,8 +56,30 @@ export interface ListedObject {
   lastModified: Date;
 }
 
+export interface PartInfo {
+  partNumber: number;
+  size: number;
+  etag: string;
+}
+export interface OpenUpload {
+  key: string;
+  uploadId: string;
+  initiated: Date;
+}
+
 export interface ObjectStore {
   put(key: string, body: Readable | Buffer, opts: PutOptions): Promise<void>;
+  // ---- lecture 25: server-side copy, multipart control plane, presigned (bearer) URLs
+  copy(sourceKey: string, destKey: string, opts?: { createOnly?: boolean }): Promise<void>;
+  createMultipart(key: string, contentType: string): Promise<string>;
+  listParts(key: string, uploadId: string): Promise<PartInfo[]>; // throws NoSuchUploadError
+  completeMultipart(key: string, uploadId: string, parts: readonly { partNumber: number; etag: string }[]): Promise<void>; // throws NoSuchUploadError
+  abortMultipart(key: string, uploadId: string): Promise<void>; // an unknown upload is fine (already gone)
+  listOpenUploads(prefix: string): AsyncIterable<OpenUpload>;
+  /** The signed headers are part of the signature: the client MUST send exactly these (type and length). */
+  presignPut(key: string, o: { ttlSeconds: number; contentType: string; contentLength: number }): Promise<string>;
+  presignUploadPart(key: string, uploadId: string, partNumber: number, o: { ttlSeconds: number; contentLength: number }): Promise<string>;
+  presignGet(key: string, o: { ttlSeconds: number; contentType?: string; disposition?: string }): Promise<string>;
   get(key: string, opts?: { signal?: AbortSignal }): Promise<ObjectBody | undefined>; // undefined = no such key
   head(key: string): Promise<ObjectHead | undefined>;
   delete(key: string): Promise<void>; // deleting a missing key succeeds (S3 semantics): safe to retry
@@ -69,6 +101,7 @@ export function mapStorageError(err: unknown, signal?: AbortSignal): never {
   if (signal?.aborted) throw err;
   const status = statusOf(err);
   if (status === 412) throw new PreconditionFailedError();
+  if (nameOf(err) === "NoSuchUpload") throw new NoSuchUploadError();
   if (status !== undefined && status < 500) throw err;
   throw new StorageUnavailableError();
 }
@@ -173,5 +206,109 @@ export class S3ObjectStore implements ObjectStore {
     } catch (err) {
       mapStorageError(err);
     }
+  }
+
+  async createMultipart(key: string, contentType: string): Promise<string> {
+    try {
+      const out = await this.client.send(new CreateMultipartUploadCommand({ Bucket: this.bucket, Key: key, ContentType: contentType }));
+      return out.UploadId!;
+    } catch (err) {
+      return mapStorageError(err);
+    }
+  }
+
+  async listParts(key: string, uploadId: string): Promise<PartInfo[]> {
+    const parts: PartInfo[] = [];
+    let marker: string | undefined;
+    try {
+      for (;;) {
+        const page = await this.client.send(new ListPartsCommand({ Bucket: this.bucket, Key: key, UploadId: uploadId, PartNumberMarker: marker, MaxParts: 1000 }));
+        for (const p of page.Parts ?? []) parts.push({ partNumber: p.PartNumber!, size: p.Size ?? 0, etag: p.ETag ?? "" });
+        if (!page.IsTruncated) return parts;
+        marker = String(page.NextPartNumberMarker);
+      }
+    } catch (err) {
+      return mapStorageError(err);
+    }
+  }
+
+  async completeMultipart(key: string, uploadId: string, parts: readonly { partNumber: number; etag: string }[]): Promise<void> {
+    try {
+      const out = await this.client.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket, Key: key, UploadId: uploadId,
+          MultipartUpload: { Parts: parts.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })) },
+        }),
+      );
+      if (!out.ETag) throw new StorageUnavailableError(); // a 200 can carry an embedded error; no ETag = no proof it completed
+    } catch (err) {
+      mapStorageError(err);
+    }
+  }
+
+  async abortMultipart(key: string, uploadId: string): Promise<void> {
+    try {
+      await this.client.send(new AbortMultipartUploadCommand({ Bucket: this.bucket, Key: key, UploadId: uploadId }));
+    } catch (err) {
+      try {
+        mapStorageError(err);
+      } catch (mapped) {
+        if (mapped instanceof NoSuchUploadError) return; // already completed or aborted: the goal state
+        throw mapped;
+      }
+    }
+  }
+
+  async *listOpenUploads(prefix: string): AsyncIterable<OpenUpload> {
+    let keyMarker: string | undefined;
+    let idMarker: string | undefined;
+    do {
+      let page;
+      try {
+        page = await this.client.send(new ListMultipartUploadsCommand({ Bucket: this.bucket, Prefix: prefix, KeyMarker: keyMarker, UploadIdMarker: idMarker, MaxUploads: 500 }));
+      } catch (err) {
+        return mapStorageError(err);
+      }
+      for (const u of page.Uploads ?? []) yield { key: u.Key!, uploadId: u.UploadId!, initiated: u.Initiated ?? new Date(0) };
+      keyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+      idMarker = page.IsTruncated ? page.NextUploadIdMarker : undefined;
+    } while (keyMarker !== undefined);
+  }
+
+  // Presigning is a LOCAL computation (HMAC with the server's secret): no network call, no credential in the output.
+  async presignPut(key: string, o: { ttlSeconds: number; contentType: string; contentLength: number }): Promise<string> {
+    return getSignedUrl(this.client, new PutObjectCommand({ Bucket: this.bucket, Key: key, ContentType: o.contentType, ContentLength: o.contentLength }), {
+      expiresIn: o.ttlSeconds,
+      signableHeaders: new Set(["content-type", "content-length"]), // a size/type the client lied about breaks the signature
+    });
+  }
+  async presignUploadPart(key: string, uploadId: string, partNumber: number, o: { ttlSeconds: number; contentLength: number }): Promise<string> {
+    return getSignedUrl(this.client, new UploadPartCommand({ Bucket: this.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, ContentLength: o.contentLength }), {
+      expiresIn: o.ttlSeconds,
+      signableHeaders: new Set(["content-length"]),
+    });
+  }
+  async presignGet(key: string, o: { ttlSeconds: number; contentType?: string; disposition?: string }): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, ...(o.contentType ? { ResponseContentType: o.contentType } : {}), ...(o.disposition ? { ResponseContentDisposition: o.disposition } : {}) }),
+      { expiresIn: o.ttlSeconds },
+    );
+  }
+
+  // Operations tooling: abandoned multipart parts bill silently, so the bucket expires them by itself (belt) while
+  // reconciliation aborts them explicitly (braces). `staging/` objects are scratch space and expire after a day.
+  async ensureLifecycle(): Promise<void> {
+    await this.client.send(
+      new PutBucketLifecycleConfigurationCommand({
+        Bucket: this.bucket,
+        LifecycleConfiguration: {
+          Rules: [
+            { ID: "abort-incomplete-multipart", Status: "Enabled", Filter: { Prefix: "" }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 } },
+            { ID: "expire-staging", Status: "Enabled", Filter: { Prefix: "staging/" }, Expiration: { Days: 1 } },
+          ],
+        },
+      }),
+    );
   }
 }

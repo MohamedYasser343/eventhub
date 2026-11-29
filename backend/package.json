@@ -21,6 +21,7 @@
     "storage:reconcile": "tsx --env-file-if-exists=.env src/storage/reconcile-main.ts",
     "experiment:storage-multi": "tsx --env-file-if-exists=.env experiments/storage-multi-instance.ts",
     "experiment:upload-memory": "tsx --env-file-if-exists=.env experiments/upload-memory.ts",
+    "experiment:upload-lab": "tsx --env-file-if-exists=.env experiments/upload-lab.ts",
     "experiment:s3-probe": "tsx --env-file-if-exists=.env experiments/s3-probe.ts",
     "bench:seed": "tsx --env-file-if-exists=.env experiments/bench/seed.ts",
     "bench:load": "tsx experiments/bench/load.ts"

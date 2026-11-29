@@ -20,6 +20,8 @@ function declaredLength(req: IncomingMessage): number | undefined {
 export const toAssetJson = (a: Asset) => ({
   id: a.id,
   eventId: a.eventId,
+  kind: a.kind,
+  mode: a.mode,
   status: a.status,
   contentType: a.contentType,
   size: a.sizeBytes,

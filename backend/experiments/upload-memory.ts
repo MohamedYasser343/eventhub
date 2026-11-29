@@ -4,7 +4,8 @@
 // /proc counters (no product route is involved):
 //   buffer  : read the whole request body into memory, then PutObject(Buffer)        (the naive baseline)
 //   stream  : request -> hashing/inspecting Transform -> PutObject(stream)           (lecture 24, bounded)
-//   direct  : the API only hands out a presigned PUT; the client sends bytes to storage (lecture 25)
+//   direct  : the API hands out a presigned PUT, the client sends bytes to storage, then the API READS the object back
+//             to verify it (what lecture 25's finalize does): validation traffic is included, not hidden
 // Numbers come from this machine, this run; they are evidence about shape, not a benchmark of any provider.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -39,8 +40,18 @@ if (mode) {
         const piped = pipeline(req, insp.stream);
         await Promise.all([store.put(key, insp.stream, { contentLength: Number(req.headers["content-length"]), contentType: "application/octet-stream" }), piped]);
       } else if (mode === "direct") {
+        for await (const _ of req) { /* control-plane requests carry no payload */ }
+        const asked = new URL(req.url ?? "/", "http://x").searchParams.get("verify");
+        if (asked) {
+          // What finalize does in lecture 25: READ the stored object back (hash it, fixed memory) and delete it. Read-only traffic.
+          const obj = await store.get(asked);
+          const insp = inspectingStream(10 * 1024 ** 3);
+          await pipeline(obj!.body, insp.stream, async (src) => { for await (const _c of src) { /* drain */ } });
+          await store.delete(asked);
+          res.writeHead(200).end();
+          return;
+        }
         const url = await getSignedUrl(store.client, new PutObjectCommand({ Bucket: cfg.bucket, Key: key }), { expiresIn: 300 });
-        for await (const _ of req) { /* the client sends no body here */ }
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ url, key }));
         return;
       }
@@ -78,9 +89,10 @@ if (mode) {
     await Promise.all(Array.from({ length: N }, async () => {
       try {
         if (m === "direct") {
-          const { url } = (await (await fetch(`http://127.0.0.1:${PORT}/`, { method: "POST" })).json()) as { url: string };
+          const { url, key } = (await (await fetch(`http://127.0.0.1:${PORT}/`, { method: "POST" })).json()) as { url: string; key: string };
           const r = await fetch(url, { method: "PUT", body: body() as never, headers: { "Content-Length": String(SIZE) }, duplex: "half" } as RequestInit);
-          if (!r.ok) errors++; else clientBytes += SIZE;
+          const v = r.ok ? await fetch(`http://127.0.0.1:${PORT}/?verify=${encodeURIComponent(key)}`, { method: "POST" }) : r;
+          if (!r.ok || !v.ok) errors++; else clientBytes += SIZE;
         } else {
           const r = await fetch(`http://127.0.0.1:${PORT}/`, { method: "PUT", body: body() as never, headers: { "Content-Length": String(SIZE) }, duplex: "half" } as RequestInit);
           if (r.status !== 201) errors++; else clientBytes += SIZE;

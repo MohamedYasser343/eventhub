@@ -192,6 +192,15 @@ export interface StorageConfig {
   requestTimeoutMs: number;
   /** Lecture 24: largest accepted cover image. The owner approved 5 MiB as the exercise default. */
   coverMaxBytes: number;
+  /** Lecture 25: how long a presigned upload URL stays valid. Short on purpose: it is a bearer capability. */
+  uploadUrlTtlSeconds: number;
+  downloadUrlTtlSeconds: number;
+  /** Lecture 25: how long an unfinished direct/multipart upload may stay PENDING before reconciliation fails it. */
+  uploadIntentTtlSeconds: number;
+  /** Lecture 25: unfinished uploads one user may hold at once (a quota against abandoned-part storage abuse). */
+  uploadMaxActive: number;
+  /** Lecture 25: size ceiling of the synthetic multipart lab object (NOT the cover limit). */
+  labMaxBytes: number;
 }
 // Storage is OPTIONAL: without S3_ENDPOINT the app runs and the file routes answer 503 "not configured".
 // A SET endpoint makes the rest required; errors name keys, never values (the secret key is a value).
@@ -208,6 +217,11 @@ export function parseStorageConfig(env: Env): StorageConfig | undefined {
     connectTimeoutMs: r.int("S3_CONNECT_TIMEOUT_MS", 2_000, 100, 60_000),
     requestTimeoutMs: r.int("S3_REQUEST_TIMEOUT_MS", 15_000, 100, 600_000),
     coverMaxBytes: r.int("COVER_MAX_BYTES", 5 * 1024 * 1024, 1_024, 50 * 1024 * 1024),
+    uploadUrlTtlSeconds: r.int("UPLOAD_URL_TTL_SECONDS", 300, 1, 3_600),
+    downloadUrlTtlSeconds: r.int("DOWNLOAD_URL_TTL_SECONDS", 60, 1, 3_600),
+    uploadIntentTtlSeconds: r.int("UPLOAD_INTENT_TTL_SECONDS", 3_600, 60, 86_400),
+    uploadMaxActive: r.int("UPLOAD_MAX_ACTIVE", 5, 1, 100),
+    labMaxBytes: r.int("LAB_MAX_BYTES", 256 * 1024 * 1024, 5 * 1024 * 1024, 1024 * 1024 * 1024),
   };
   return r.done(cfg);
 }

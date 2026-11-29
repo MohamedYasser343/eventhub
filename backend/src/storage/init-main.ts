@@ -10,4 +10,6 @@ if (!cfg) {
 const store = new S3ObjectStore(cfg);
 await store.ensureBucket();
 console.log(`bucket ready: ${cfg.bucket}`);
+await store.ensureLifecycle(); // accepted by the service; whether a local provider ENFORCES it is not assumed (see reconciliation)
+console.log("lifecycle rules set: abort incomplete multipart after 7 days, expire staging/ after 1 day");
 store.client.destroy();

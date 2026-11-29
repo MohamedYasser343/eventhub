@@ -30,6 +30,7 @@ npm run storage:reconcile      # reclaims abandoned uploads / orphan objects (sa
 npm run experiment:s3-probe    # what THIS provider really supports (conditional writes, presign, ranges, multipart)
 npm run experiment:storage-multi   # local disk vs shared storage across two API processes
 npm run experiment:upload-memory   # buffering vs streaming vs direct upload: API memory and bytes
+npm run experiment:upload-lab      # 64 MiB multipart: crash, resume only missing parts, verify, range reads
 ```
 
 Tests use `TEST_S3_*` (a bucket whose name ends in `-test`; storage tests are skipped when unset).

@@ -42,6 +42,8 @@ import { S3ObjectStore } from "./storage/object-store.ts";
 import { PgAssetRepository } from "./modules/assets/repository.ts";
 import { CoverService } from "./modules/assets/service.ts";
 import { createCoversController } from "./modules/assets/controller.ts";
+import { UploadService } from "./modules/assets/uploads.ts";
+import { createUploadsController } from "./modules/assets/uploads-controller.ts";
 
 export type { EventItem, RouteContext };
 export { logSink }; // moved to observability/logger.ts in lecture 18; still importable from here
@@ -78,6 +80,17 @@ export const objectStore = storageConfig ? new S3ObjectStore(storageConfig) : un
 export const assetRepository = new PgAssetRepository(pool);
 export const coverService = new CoverService(eventService, assetRepository, objectStore, storageConfig?.coverMaxBytes ?? 5 * 1024 * 1024);
 const coversCtl = createCoversController(coverService);
+// Lecture 25: direct uploads. The API signs and verifies; the bytes go straight to storage.
+export const uploadService = new UploadService(eventService, assetRepository, objectStore, {
+  coverMaxBytes: storageConfig?.coverMaxBytes ?? 5 * 1024 * 1024,
+  labMaxBytes: storageConfig?.labMaxBytes ?? 256 * 1024 * 1024,
+  uploadUrlTtlSeconds: storageConfig?.uploadUrlTtlSeconds ?? 300,
+  downloadUrlTtlSeconds: storageConfig?.downloadUrlTtlSeconds ?? 60,
+  intentTtlSeconds: storageConfig?.uploadIntentTtlSeconds ?? 3_600,
+  maxActive: storageConfig?.uploadMaxActive ?? 5,
+  leaseSeconds: 30,
+});
+const uploadsCtl = createUploadsController(uploadService);
 const accountService = new AccountService(auth);
 const protect = createProtect(auth);
 const eventsCtl = createEventsController(eventService);
@@ -188,6 +201,17 @@ function registerEventRoutes(r: Registrar<AppHandler>, v1: boolean): void {
     r.add("PUT", "/events/:id/cover", protect(coversCtl.put), ID);
     r.add("GET", "/events/:id/cover", coversCtl.get, ID);
     r.add("OPTIONS", "/events/:id/cover", optionsHandler, ID);
+    r.add("POST", "/uploads/init", protect(uploadsCtl.init));
+    r.add("OPTIONS", "/uploads/init", optionsHandler);
+    r.add("POST", "/uploads/:id/parts", protect(uploadsCtl.parts), ID);
+    r.add("OPTIONS", "/uploads/:id/parts", optionsHandler, ID);
+    r.add("POST", "/uploads/:id/complete", protect(uploadsCtl.complete), ID);
+    r.add("OPTIONS", "/uploads/:id/complete", optionsHandler, ID);
+    r.add("GET", "/uploads/:id", protect(uploadsCtl.status), ID);
+    r.add("DELETE", "/uploads/:id", protect(uploadsCtl.abort), ID);
+    r.add("OPTIONS", "/uploads/:id", optionsHandler, ID);
+    r.add("GET", "/assets/:id/download", protect(uploadsCtl.download), ID);
+    r.add("OPTIONS", "/assets/:id/download", optionsHandler, ID);
     r.add("POST", "/events/:id/bookings", protect(bookingsCtl.create), ID);
     r.add("OPTIONS", "/events/:id/bookings", optionsHandler, ID);
     r.add("POST", "/bookings", bookingStub);

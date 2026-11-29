@@ -39,6 +39,10 @@ await attempt("presigned GET Range 10-19 (want 206)", async () => { const r = aw
 await attempt("presigned GET Range 500- (want 416)", async () => { const r = await fetch(getSigned, { headers: { Range: "bytes=500-" } }); return `${r.status} ${r.headers.get("content-range")}`; });
 const putSigned = await getSignedUrl(client, new PutObjectCommand({ Bucket, Key: `${key}.signed` }), { expiresIn: 60 });
 await attempt("presigned PUT", async () => `${(await fetch(putSigned, { method: "PUT", body: "hello" })).status}`);
+const signedLen = await getSignedUrl(client, new PutObjectCommand({ Bucket, Key: `${key}.len`, ContentType: "image/png", ContentLength: 5 }), { expiresIn: 60, signableHeaders: new Set(["content-type", "content-length"]) });
+await attempt("presigned PUT, signed length 5, send 5 (want 200)", async () => `${(await fetch(signedLen, { method: "PUT", body: "12345", headers: { "Content-Type": "image/png" } })).status}`);
+await attempt("presigned PUT, signed length 5, send 6 (want 4xx)", async () => `${(await fetch(signedLen, { method: "PUT", body: "123456", headers: { "Content-Type": "image/png" } })).status}`);
+await attempt("presigned PUT, signed type png, send text/plain", async () => `${(await fetch(signedLen, { method: "PUT", body: "12345", headers: { "Content-Type": "text/plain" } })).status}`);
 await attempt("presigned PUT used on a different method (GET)", async () => `${(await fetch(putSigned)).status}`);
 const shortUrl = await getSignedUrl(client, new GetObjectCommand({ Bucket, Key: `${key}.range` }), { expiresIn: 1 });
 await new Promise((r) => setTimeout(r, 2500));
@@ -60,5 +64,5 @@ await attempt("PutBucketLifecycle AbortIncompleteMultipartUpload", async () => {
   return `read back rules=${got.Rules?.length} abortDays=${got.Rules?.[0]?.AbortIncompleteMultipartUpload?.DaysAfterInitiation}`;
 });
 await attempt("HEAD object ETag/size", async () => { const h = await client.send(new HeadObjectCommand({ Bucket, Key: key })); return `${h.ETag} ${h.ContentLength}`; });
-for (const k of [key, `${key}.new`, `${key}.copy`, `${key}.range`, `${key}.signed`]) await client.send(new DeleteObjectCommand({ Bucket, Key: k })).catch(() => undefined);
+for (const k of [key, `${key}.new`, `${key}.copy`, `${key}.range`, `${key}.signed`, `${key}.len`]) await client.send(new DeleteObjectCommand({ Bucket, Key: k })).catch(() => undefined);
 console.log("\nDone.");

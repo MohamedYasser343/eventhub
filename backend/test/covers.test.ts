@@ -234,10 +234,7 @@ describe("lecture 24: failure between object storage and PostgreSQL", { skip }, 
   test("DB failure AND failed compensation (the residual crash window): a recoverable state, then reconciliation reclaims it", async () => {
     // A store that cannot delete: models 'the process died / storage was down right after the upload'.
     const real = store();
-    const noDelete: ObjectStore = {
-      put: (...a) => real.put(...a), get: (...a) => real.get(...a), head: (...a) => real.head(...a), list: (p) => real.list(p),
-      delete: async () => { throw new StorageUnavailableError(); },
-    };
+    const noDelete = Object.assign(Object.create(real) as S3ObjectStore, { delete: async () => { throw new StorageUnavailableError(); } }) as ObjectStore;
     const svc = new CoverService(events, new PgAssetRepository(pool, { beforeAttach: async () => { throw new Error("simulated database failure"); } }), noDelete, MAX);
     await assert.rejects(svc.upload(admin, eventId, body(makePng())), /simulated database failure/);
     assert.equal((await keysUnder()).length, 1, "the orphan object is still there: the crash window is real");
