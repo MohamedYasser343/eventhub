@@ -19,12 +19,18 @@ export function validateBookingInput(input: unknown): Result<{ quantity: number 
   return { ok: true, value: { quantity: q } };
 }
 
+// Lecture 26: told about a COMMITTED seat change. Must never throw into the booking path.
+export interface InventoryPublisher {
+  publish(state: { eventId: number; seats: number; version: number }): void;
+}
+
 export type BookingResult = BookOutcome | { ok: false; reason: "invalid"; errors: FieldError[] };
 
 export class BookingService {
   constructor(
     private readonly repo: BookingRepository,
     private readonly publicCache?: PublicEventCache,
+    private readonly inventory?: InventoryPublisher,
   ) {}
 
   // The buyer id comes from the verified session, never from the body. Invalid input is
@@ -33,7 +39,12 @@ export class BookingService {
     const v = validateBookingInput(input);
     if (!v.ok) return { ok: false, reason: "invalid", errors: v.errors };
     const r = await this.repo.book(eventId, userId, v.value.quantity);
-    if (r.ok) await this.publicCache?.invalidate(eventId); // after COMMIT: the cached seat count is stale
+    if (r.ok) {
+      await this.publicCache?.invalidate(eventId); // after COMMIT: the cached seat count is stale
+      // After COMMIT, never before: a rolled-back booking must not announce anything. Not atomic with the
+      // commit (a crash here loses the notification); the periodic reconciliation repairs that.
+      this.inventory?.publish({ eventId, seats: r.seatsLeft, version: r.version });
+    }
     return r;
   }
 }

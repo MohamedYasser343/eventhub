@@ -157,6 +157,8 @@ interface Instruments {
   jobAttempts: Counter;
   jobDuration: Histogram;
   dropped: Counter;
+  streams: UpDownCounter; // eventhub.realtime.streams: open SSE inventory streams on this process (lecture 26)
+  realtime: Counter; // eventhub.realtime.events by fixed outcome label
 }
 // Built by newMetrics(); tests rebuild it for a clean slate (resetMetrics).
 export const m = {} as Instruments;
@@ -183,6 +185,8 @@ function newMetrics(): void {
   m.jobAttempts = meter.createCounter("eventhub.job.attempts", { description: "Background job attempts by outcome (completed, retry_scheduled, failed)." });
   m.jobDuration = meter.createHistogram("eventhub.job.attempt.duration", { unit: "s", description: "Duration of one job attempt.", advice: { explicitBucketBoundaries: LATENCY_BUCKETS } });
   m.dropped = meter.createCounter("eventhub.telemetry.dropped", { description: "Telemetry discarded by a bounded buffer or a failed export." });
+  m.streams = meter.createUpDownCounter("eventhub.realtime.streams", { unit: "{stream}", description: "Open SSE inventory streams." });
+  m.realtime = meter.createCounter("eventhub.realtime.events", { description: "Real-time inventory events by outcome (published, publish_failed, delivered, reconcile_failed, slow_client_closed, rejected, broker_degraded)." });
   if (old) void old.shutdown().catch(() => {});
 }
 newMetrics();

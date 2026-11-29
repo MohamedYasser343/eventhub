@@ -8,7 +8,7 @@ export interface Booking {
   quantity: number;
 }
 export type BookOutcome =
-  | { ok: true; booking: Booking; seatsLeft: number }
+  | { ok: true; booking: Booking; seatsLeft: number; version: number } // version: events.seats_version after this commit (lecture 26)
   | { ok: false; reason: "not-found" | "sold-out" };
 
 export interface BookingRepository {
@@ -33,8 +33,8 @@ export class PgBookingRepository implements BookingRepository {
   // stock can never go negative, in this process or in any other API process.
   book(eventId: number, userId: number, quantity: number): Promise<BookOutcome> {
     return withTransaction(async (c): Promise<BookOutcome> => {
-      const dec = await c.query<{ seats: number }>(
-        "UPDATE events SET seats = seats - $2 WHERE id = $1 AND seats >= $2 RETURNING seats",
+      const dec = await c.query<{ seats: number; seats_version: number }>(
+        "UPDATE events SET seats = seats - $2 WHERE id = $1 AND seats >= $2 RETURNING seats, seats_version",
         [eventId, quantity],
       );
       if (dec.rowCount !== 1) {
@@ -47,7 +47,7 @@ export class PgBookingRepository implements BookingRepository {
         "INSERT INTO bookings (event_id, user_id, quantity) VALUES ($1, $2, $3) RETURNING id",
         [eventId, userId, quantity],
       );
-      return { ok: true, booking: { id: ins.rows[0]!.id, eventId, userId, quantity }, seatsLeft: dec.rows[0]!.seats };
+      return { ok: true, booking: { id: ins.rows[0]!.id, eventId, userId, quantity }, seatsLeft: dec.rows[0]!.seats, version: dec.rows[0]!.seats_version };
     }, this.pool);
   }
 }

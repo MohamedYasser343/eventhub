@@ -136,6 +136,28 @@ export function parseCacheConfig(env: Env): CacheConfig {
   return r.done({ enabled, redisUrl, ttlSeconds });
 }
 
+// ---------- real-time inventory streams (lecture 26) ----------
+export interface RealtimeConfig {
+  /** Authoritative re-read of every watched event, so a lost notification heals within this bound. */
+  refreshMs: number;
+  /** SSE comment heartbeat: keeps proxies from closing an idle stream and exposes dead peers. */
+  heartbeatMs: number;
+  /** A client that has not drained its socket for this long is disconnected (bounded memory). */
+  stallTimeoutMs: number;
+  maxStreams: number;
+  maxStreamsPerAddress: number;
+}
+export function parseRealtimeConfig(env: Env): RealtimeConfig {
+  const r = new Reader(env);
+  return r.done({
+    refreshMs: r.int("INVENTORY_REFRESH_MS", 15_000, 50, 3_600_000),
+    heartbeatMs: r.int("SSE_HEARTBEAT_MS", 15_000, 50, 600_000),
+    stallTimeoutMs: r.int("SSE_STALL_TIMEOUT_MS", 30_000, 50, 600_000),
+    maxStreams: r.int("SSE_MAX_STREAMS", 1_000, 1, 1_000_000),
+    maxStreamsPerAddress: r.int("SSE_MAX_STREAMS_PER_ADDRESS", 20, 1, 100_000),
+  });
+}
+
 // ---------- HTTP server ----------
 export interface ServerConfig {
   appEnv: AppEnv;

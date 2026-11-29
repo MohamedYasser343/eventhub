@@ -4,7 +4,7 @@
 - Playlist position: 26; course title numbering: 25. Real-Time Backends.
 - Date: 2026-11-29
 - Learning status: Complete (owner explicitly requested GitHub upload).
-- Implementation status: Not started.
+- Implementation status: Awaiting learner review (evidence below).
 - Source availability: title and numbering rechecked against third-party transcript excerpts and course index; full original recording/transcript not independently reviewed. The lecture's problem and progression from polling to persistent connections and distributed delivery inform this note. Detailed engineering examples, failure analysis and EventHub assignment are supplementary mentor material, not a verbatim transcript.
 
 ## Learning objectives
@@ -141,10 +141,69 @@ Example only; version field is conditional on the approved ordering design. Use 
 - [x] Conceptual notes, discussion and assignment documented.
 - [x] Learning status to be recorded independently in docs/PROGRESS.md in this documentation update.
 
-## Implementation evidence (coding agent; initially pending)
+## Implementation evidence (coding agent)
 
-No implementation, tests or benchmarks executed for lecture 26.
-- [ ] Implementation or reproducible experiment.
-- [ ] Acceptance criteria demonstrated.
-- [ ] Negative cases and regression checks.
-- [ ] Implementation progress updated and learner confirmed.
+Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-025](../decisions/025-live-inventory-sse.md) (proposed). Environment: Node v24.22.1, Linux, 12 cores, PostgreSQL 17 and Redis 7 in local Docker, loopback, synthetic data only, `*_test` database. Prerequisite: lecture 23 booking path (unchanged semantics); lectures 24/25 were already implemented and are untouched.
+
+### What was built
+- `GET /api/v1/events/:id/stream` (SSE): `tickets.snapshot` first, then `tickets.updated`; payload `{type, eventId, availableTickets, version}` only. 404 for an unknown event, 429 over the connection budget, 503 while draining.
+- Migration `010_inventory_version.sql`: `events.seats_version` bumped by a trigger on every change of `seats` (small schema change; ordering is by DB revision, not wall clock).
+- `src/realtime/` — `hub.ts` (per-process stream registry, version-ordered delivery, subscribe-before-snapshot, backpressure, stall timeout, heartbeat, reconciliation, shutdown), `redis-broker.ts` (two dedicated connections, channel `eventhub:inventory:v1`), `pg-source.ts` (authoritative read, never the cache), `controller.ts`.
+- `BookingService` publishes `{eventId, seats, version}` **after COMMIT**; a publish failure never reaches the booking path. New shutdown step `streams-close` before `http-close`.
+- Config (`parseRealtimeConfig`, all optional): `INVENTORY_REFRESH_MS`, `SSE_HEARTBEAT_MS`, `SSE_STALL_TIMEOUT_MS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ADDRESS`. Metrics `eventhub.realtime.streams`, `eventhub.realtime.events{outcome}`.
+
+### Commands and results
+```bash
+cd backend
+npm run typecheck                      # clean
+npm test                               # 424/424 (was 402 before this lecture; +22 in test/realtime.test.ts)
+npm run experiment:realtime -- 500 20  # 2 API processes, SSE vs matched polling
+npm run experiment:realtime-outage     # stops/starts the local eventhub-redis container
+```
+Existing tests that had to change (not behaviour regressions): `postgres.test.ts` (10 migrations, drops the new function) and `shutdown.test.ts` (the new `streams-close` and `realtime-close` steps appear in the logged order). The lecture 23 tests (100 buyers / 10 seats through 1 and 2 API processes, rollback proof) pass unchanged with the hub wired in.
+
+### Acceptance criteria
+| Criterion | Evidence |
+| --- | --- |
+| Two clients, same event, live changes; initial snapshot current; no leakage | `test/realtime.test.ts` "two clients get the snapshot…": snapshot `[10]`, then `[10,7,5]`, versions `[0,1,2]`, only the 4 payload keys, a stream for event 2 received nothing |
+| Failed/rolled-back booking emits nothing | same test: sold-out 409 emits nothing; "rolled-back booking publishes nothing": crash between decrement and insert -> no publish, stock unchanged; committed booking publishes `{3, v1}` once |
+| No overselling regression | `test/bookings.test.ts` (100 buyers, 10 seats: 10x201, 90x409, stock 0) passes in the 424/424 run |
+| Two instances, shared PostgreSQL | lab below (alternating bookings through A and B, all 500 clients converged); unit test shows the in-process-only hub does **not** deliver across hubs ("WITHOUT a broker B never hears it"); real Redis test with two hubs |
+| Disconnect, book, reconnect | "reconnect after missed bookings": 4 bookings while disconnected, new stream starts at `availableTickets: 16, version: 4` |
+| Mutation during setup; late/out-of-order notifications | fake-based tests: commit during the snapshot read is delivered after the snapshot (newest only); versions 6, 7(dup), 5 after 7 are dropped, client never goes back |
+| Redis down / publish failure after commit | outage lab: bookings stay `201`; both instances log `realtime.degraded`, `realtime.publish_failed`, then `realtime.recovered`; A learned of a booking made on B in **874 ms** with Redis still stopped (refresh bound set to 1000 ms); after Redis returned all streams matched the database (`seats 6, version 4`) |
+| Missing event / unavailable | 404 JSON for an unknown event, 404 for a non-numeric id, 405 for POST, 204 for OPTIONS. **The stream is public, like `GET /events/:id`; there is no private data to protect** (see ADR-025) |
+| Abort, slow readers, cleanup, bounded buffers | abort frees the stream (`hub.streams` back to 0); 1000 notifications to a blocked client coalesce into **one** write on `drain`; a client that never drains is disconnected after `SSE_STALL_TIMEOUT_MS` and no heartbeat is queued behind its full buffer; budgets released on close |
+| Graceful SIGTERM with open streams | process test: stream ended, process exit 0 in < 3 s, `streams-close` logged first (the shutdown order test was updated accordingly) |
+| Polling vs SSE, matched workload | below |
+
+### Measurements (`npm run experiment:realtime -- 500 20`, one run)
+500 clients split over two API processes (one event), 20 bookings 250 ms apart, alternating between the processes, 5 s idle window. Latency is client-side, from just before the booking POST was sent to the client receiving the event with that revision; the 500 clients and the load generator share one Node process and one machine, so these are upper bounds, not capacity numbers.
+
+| | SSE | Polling every 1 s (keep-alive) |
+| --- | --- | --- |
+| Clients connected / errors | 500 / 0 | 500 / 0 |
+| Updates delivered | 10,000 of 10,000 expected; 500/500 clients ended on the final state | observed by polling |
+| Latency p50 / p95 / max | 21.7 / 38.6 / 44.8 ms | 520 / 966.5 / 1035.6 ms |
+| HTTP requests during the 5 s idle window | 0 | 2,497 |
+| Server CPU during the idle window (both processes) | 0.00 s | 2.22 s |
+| Server RSS (each process) / open descriptors | 175.2 and 172.3 MB / 285 each (250 streams each) | 182.7 and 179.1 MB / 33 each |
+Not separated: a baseline RSS with zero clients (so no per-connection memory figure is claimed), and the polling RSS includes whatever the earlier SSE phase left in the heap. One run, no repetition, 500 connections only.
+
+### Limitations and notes
+- Not tested: real reverse proxy buffering/timeouts, TLS or HTTP/2, a browser `EventSource`, more than 500 concurrent streams, long-duration soak, and reconnect storms.
+- Seat edits through `PUT/PATCH /events/:id` change the revision (trigger) and reach clients through the periodic refresh (`INVENTORY_REFRESH_MS`), not through an immediate publish; this is tested ("an edit of seats… via the periodic refresh").
+- The per-process budgets are not global; a global limit needs shared state.
+- `Last-Event-ID` is not used: every connection begins with a fresh snapshot (no replay, deferred by the assignment).
+- The outage lab stops and restarts this project's own `eventhub-redis` container; it restarts it in a `finally` block.
+- Pre-existing flaky tests mentioned in earlier evidence (restart/jobs) did not fail in the final run; the final run was 424/424 once, not repeated.
+
+### Learner questions (answer in your own words before confirming)
+1. A booking lands on instance B while the user's stream is held by A. Which two mechanisms make A show the right seat count, and what does each cover?
+2. Why must the version come from the database rather than from the Redis message or a timestamp?
+3. If Redis is down for one minute, what exactly do clients see, and how long can they be stale?
+
+- [x] Implementation or reproducible experiment.
+- [x] Acceptance criteria demonstrated (see table; limitations above).
+- [x] Negative cases and regression checks.
+- [ ] Implementation progress confirmed by the learner.
