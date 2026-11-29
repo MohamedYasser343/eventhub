@@ -4,7 +4,7 @@
 - Playlist position: 26; course title numbering: 25. Real-Time Backends.
 - Date: 2026-11-29
 - Learning status: Complete (owner explicitly requested GitHub upload).
-- Implementation status: Awaiting learner review (evidence below).
+- Implementation status: Complete (owner confirmed 2026-11-29; evidence below).
 - Source availability: title and numbering rechecked against third-party transcript excerpts and course index; full original recording/transcript not independently reviewed. The lecture's problem and progression from polling to persistent connections and distributed delivery inform this note. Detailed engineering examples, failure analysis and EventHub assignment are supplementary mentor material, not a verbatim transcript.
 
 ## Learning objectives
@@ -143,7 +143,7 @@ Example only; version field is conditional on the approved ordering design. Use 
 
 ## Implementation evidence (coding agent)
 
-Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-025](../decisions/025-live-inventory-sse.md) (proposed). Environment: Node v24.22.1, Linux, 12 cores, PostgreSQL 17 and Redis 7 in local Docker, loopback, synthetic data only, `*_test` database. Prerequisite: lecture 23 booking path (unchanged semantics); lectures 24/25 were already implemented and are untouched.
+Status: implemented and verified by the commands below; **owner confirmed 2026-11-29**. Date: 2026-11-29. Decision record: [ADR-025](../decisions/025-live-inventory-sse.md) (proposed). Environment: Node v24.22.1, Linux, 12 cores, PostgreSQL 17 and Redis 7 in local Docker, loopback, synthetic data only, `*_test` database. Prerequisite: lecture 23 booking path (unchanged semantics); lectures 24/25 were already implemented and are untouched.
 
 ### What was built
 - `GET /api/v1/events/:id/stream` (SSE): `tickets.snapshot` first, then `tickets.updated`; payload `{type, eventId, availableTickets, version}` only. 404 for an unknown event, 429 over the connection budget, 503 while draining.
@@ -206,4 +206,4 @@ Not separated: a baseline RSS with zero clients (so no per-connection memory fig
 - [x] Implementation or reproducible experiment.
 - [x] Acceptance criteria demonstrated (see table; limitations above).
 - [x] Negative cases and regression checks.
-- [ ] Implementation progress confirmed by the learner.
+- [x] Implementation progress confirmed by the learner (2026-11-29).

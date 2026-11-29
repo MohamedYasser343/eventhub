@@ -1,6 +1,6 @@
 # ADR-025: Live seat counts over SSE, Redis Pub/Sub and a database revision
 
-Status: Proposed (awaiting owner confirmation)
+Status: Accepted (owner confirmed 2026-11-29)
 Date: 2026-11-29
 Related lecture: [26 — Real-Time Backends](../lectures/26-real-time-backends.md); builds on [ADR-022](022-booking-atomic-decrement.md)
 
