@@ -6,7 +6,7 @@ import type { Query, Registrar } from "./router.ts";
 import { AuthService, ticketsByUser } from "./auth.ts";
 import { pool } from "./db/pool.ts";
 import { cache, cacheTtlSeconds } from "./cache.ts";
-import { loadConfig, parseServerConfig, parseStorageConfig } from "./config.ts";
+import { loadConfig, parseCacheConfig, parseRealtimeConfig, parseServerConfig, parseStorageConfig } from "./config.ts";
 import { seedDemo } from "./db/seed.ts";
 import { PgUserRepository } from "./modules/auth/user-repository.ts";
 import { PgWindowLimiter } from "./modules/auth/pg-limiter.ts";
@@ -42,6 +42,10 @@ import { S3ObjectStore } from "./storage/object-store.ts";
 import { PgAssetRepository } from "./modules/assets/repository.ts";
 import { CoverService } from "./modules/assets/service.ts";
 import { createCoversController } from "./modules/assets/controller.ts";
+import { InventoryHub } from "./realtime/hub.ts";
+import { PgInventorySource } from "./realtime/pg-source.ts";
+import { RedisBroker } from "./realtime/redis-broker.ts";
+import { createStreamController } from "./realtime/controller.ts";
 import { UploadService } from "./modules/assets/uploads.ts";
 import { createUploadsController } from "./modules/assets/uploads-controller.ts";
 
@@ -72,7 +76,15 @@ export const publicEventCache = new PublicEventCache(cache, cacheTtlSeconds, (wh
 const eventService = new EventService(new PgEventRepository(pool), publicEventCache);
 const ticketService = new TicketService(new InMemoryTicketRepository(ticketsByUser), eventService);
 // Lecture 23: seats are decremented and the booking row written in one PostgreSQL transaction.
-const bookingsCtl = createBookingsController(new BookingService(new PgBookingRepository(pool), publicEventCache));
+// Lecture 26: live seat counts. The broker uses the cache Redis (REDIS_URL) over its own two connections; with no
+// Redis the hub still serves this process's clients (single-instance mode) and reconciles from PostgreSQL.
+const realtimeConfig = loadConfig(parseRealtimeConfig);
+const redisUrl = loadConfig(parseCacheConfig).redisUrl;
+export const inventoryHub = new InventoryHub(new PgInventorySource(pool), redisUrl ? new RedisBroker(redisUrl) : undefined, {
+  ...realtimeConfig,
+  log: (level, event, fields) => log(level, event, fields),
+});
+const bookingsCtl = createBookingsController(new BookingService(new PgBookingRepository(pool), publicEventCache, inventoryHub));
 // Lectures 24-25: file bytes live in S3-compatible object storage, never on this process's disk. Optional: without
 // S3_ENDPOINT the app runs and the file routes answer 503. Credentials come from validated config only.
 const storageConfig = loadConfig((env) => parseStorageConfig(env));
@@ -96,6 +108,7 @@ const protect = createProtect(auth);
 const eventsCtl = createEventsController(eventService);
 const ticketsCtl = createTicketsController(ticketService);
 const trustedProxies: ReadonlySet<string> = new Set(config.trustedProxies);
+const streamCtl = createStreamController(inventoryHub, (req) => clientAddress(req, trustedProxies));
 const authCtl = createAuthController(accountService, (req) => clientAddress(req, trustedProxies));
 
 // Exactly one browser origin may read responses (CORS). Anything else gets no
@@ -212,6 +225,8 @@ function registerEventRoutes(r: Registrar<AppHandler>, v1: boolean): void {
     r.add("OPTIONS", "/uploads/:id", optionsHandler, ID);
     r.add("GET", "/assets/:id/download", protect(uploadsCtl.download), ID);
     r.add("OPTIONS", "/assets/:id/download", optionsHandler, ID);
+    r.add("GET", "/events/:id/stream", streamCtl.stream, ID);
+    r.add("OPTIONS", "/events/:id/stream", optionsHandler, ID);
     r.add("POST", "/events/:id/bookings", protect(bookingsCtl.create), ID);
     r.add("OPTIONS", "/events/:id/bookings", optionsHandler, ID);
     r.add("POST", "/bookings", bookingStub);
@@ -369,7 +384,8 @@ if (isMain) {
     exit: (code) => process.exit(code),
     onDeadline: () => forceCloseConnections(server),
     steps: [
-      ...httpShutdownSteps(server, config.shutdownDrainDelayMs),
+      ...httpShutdownSteps(server, config.shutdownDrainDelayMs, { name: "streams-close", run: async () => inventoryHub.closeStreams() }),
+      { name: "realtime-close", run: () => inventoryHub.close() },
       { name: "cache-close", run: async () => void (await cache.close?.()) },
       { name: "storage-close", run: async () => void objectStore?.client.destroy() }, // lecture 24: release the SDK's sockets
       { name: "postgres-pool-end", run: () => pool.end() },

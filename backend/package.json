@@ -24,7 +24,9 @@
     "experiment:upload-lab": "tsx --env-file-if-exists=.env experiments/upload-lab.ts",
     "experiment:s3-probe": "tsx --env-file-if-exists=.env experiments/s3-probe.ts",
     "bench:seed": "tsx --env-file-if-exists=.env experiments/bench/seed.ts",
-    "bench:load": "tsx experiments/bench/load.ts"
+    "bench:load": "tsx experiments/bench/load.ts",
+    "experiment:realtime": "tsx --env-file-if-exists=.env --import ./test/setup.ts experiments/realtime-lab.ts",
+    "experiment:realtime-outage": "tsx --env-file-if-exists=.env --import ./test/setup.ts experiments/realtime-outage.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -10,9 +10,11 @@ import type { ShutdownStep } from "./shutdown.ts";
 //    connection has ended;
 // 3. keep-alive connections that became idle are closed (Node only closes the ones that were
 //    idle at the moment of close()); in-flight requests are left alone to finish.
-export function httpShutdownSteps(server: Server, drainDelayMs: number): ShutdownStep[] {
+export function httpShutdownSteps(server: Server, drainDelayMs: number, beforeClose?: ShutdownStep): ShutdownStep[] {
   return [
     ...(drainDelayMs > 0 ? [{ name: "drain-delay", run: () => sleep(drainDelayMs) }] : []),
+    // Lecture 26: open SSE streams never finish on their own, so they are ended first or server.close() would wait for the deadline.
+    ...(beforeClose ? [beforeClose] : []),
     {
       name: "http-close",
       run: () =>
