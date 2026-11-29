@@ -340,7 +340,7 @@ test("API process: SIGTERM with no active requests closes the listener, cache an
   assert.equal((await get(p, "/health")).status, 200);
   proc.child.kill("SIGTERM");
   assert.equal((await proc.exited).code, 0);
-  assert.deepEqual(proc.logs.filter((l) => l.event === "shutdown.step_done").map((l) => l["step"]), ["http-close", "cache-close", "postgres-pool-end", "telemetry-flush"]);
+  assert.deepEqual(proc.logs.filter((l) => l.event === "shutdown.step_done").map((l) => l["step"]), ["http-close", "cache-close", "storage-close", "postgres-pool-end", "telemetry-flush"]);
   assert.equal(await refused(p), "ECONNREFUSED");
   assert.ok(!JSON.stringify(proc.logs).includes("postgres://"), "no connection string in lifecycle logs");
 });

@@ -6,7 +6,7 @@ import type { Query, Registrar } from "./router.ts";
 import { AuthService, ticketsByUser } from "./auth.ts";
 import { pool } from "./db/pool.ts";
 import { cache, cacheTtlSeconds } from "./cache.ts";
-import { loadConfig, parseServerConfig } from "./config.ts";
+import { loadConfig, parseServerConfig, parseStorageConfig } from "./config.ts";
 import { seedDemo } from "./db/seed.ts";
 import { PgUserRepository } from "./modules/auth/user-repository.ts";
 import { PgWindowLimiter } from "./modules/auth/pg-limiter.ts";
@@ -38,6 +38,10 @@ import { TicketService } from "./modules/tickets/service.ts";
 import { createBookingsController } from "./modules/bookings/controller.ts";
 import { PgBookingRepository } from "./modules/bookings/repository.ts";
 import { BookingService } from "./modules/bookings/service.ts";
+import { S3ObjectStore } from "./storage/object-store.ts";
+import { PgAssetRepository } from "./modules/assets/repository.ts";
+import { CoverService } from "./modules/assets/service.ts";
+import { createCoversController } from "./modules/assets/controller.ts";
 
 export type { EventItem, RouteContext };
 export { logSink }; // moved to observability/logger.ts in lecture 18; still importable from here
@@ -67,6 +71,13 @@ const eventService = new EventService(new PgEventRepository(pool), publicEventCa
 const ticketService = new TicketService(new InMemoryTicketRepository(ticketsByUser), eventService);
 // Lecture 23: seats are decremented and the booking row written in one PostgreSQL transaction.
 const bookingsCtl = createBookingsController(new BookingService(new PgBookingRepository(pool), publicEventCache));
+// Lectures 24-25: file bytes live in S3-compatible object storage, never on this process's disk. Optional: without
+// S3_ENDPOINT the app runs and the file routes answer 503. Credentials come from validated config only.
+const storageConfig = loadConfig((env) => parseStorageConfig(env));
+export const objectStore = storageConfig ? new S3ObjectStore(storageConfig) : undefined;
+export const assetRepository = new PgAssetRepository(pool);
+export const coverService = new CoverService(eventService, assetRepository, objectStore, storageConfig?.coverMaxBytes ?? 5 * 1024 * 1024);
+const coversCtl = createCoversController(coverService);
 const accountService = new AccountService(auth);
 const protect = createProtect(auth);
 const eventsCtl = createEventsController(eventService);
@@ -174,6 +185,9 @@ function registerEventRoutes(r: Registrar<AppHandler>, v1: boolean): void {
     r.add("OPTIONS", "/me/tickets", optionsHandler);
     r.add("GET", "/tickets/:id", protect(ticketsCtl.byId));
     r.add("OPTIONS", "/tickets/:id", optionsHandler);
+    r.add("PUT", "/events/:id/cover", protect(coversCtl.put), ID);
+    r.add("GET", "/events/:id/cover", coversCtl.get, ID);
+    r.add("OPTIONS", "/events/:id/cover", optionsHandler, ID);
     r.add("POST", "/events/:id/bookings", protect(bookingsCtl.create), ID);
     r.add("OPTIONS", "/events/:id/bookings", optionsHandler, ID);
     r.add("POST", "/bookings", bookingStub);
@@ -333,6 +347,7 @@ if (isMain) {
     steps: [
       ...httpShutdownSteps(server, config.shutdownDrainDelayMs),
       { name: "cache-close", run: async () => void (await cache.close?.()) },
+      { name: "storage-close", run: async () => void objectStore?.client.destroy() }, // lecture 24: release the SDK's sockets
       { name: "postgres-pool-end", run: () => pool.end() },
       { name: "telemetry-flush", run: flushSpans },
     ],

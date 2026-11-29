@@ -180,6 +180,38 @@ export function parseServerConfig(env: Env): ServerConfig {
   return r.done({ appEnv, port, corsOrigin, logRequests, logLevel, seedDemoUsers, shutdownTimeoutMs, shutdownDrainDelayMs, trustedProxies });
 }
 
+// ---------- object storage (lectures 24-25) ----------
+export interface StorageConfig {
+  endpoint: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucket: string;
+  /** Bounded waits: a hung storage service must fail a request, not hold it forever. */
+  connectTimeoutMs: number;
+  requestTimeoutMs: number;
+  /** Lecture 24: largest accepted cover image. The owner approved 5 MiB as the exercise default. */
+  coverMaxBytes: number;
+}
+// Storage is OPTIONAL: without S3_ENDPOINT the app runs and the file routes answer 503 "not configured".
+// A SET endpoint makes the rest required; errors name keys, never values (the secret key is a value).
+export function parseStorageConfig(env: Env): StorageConfig | undefined {
+  if (env["S3_ENDPOINT"] === undefined) return undefined;
+  const r = new Reader(env);
+  const endpoint = r.requiredString("S3_ENDPOINT", urlWithScheme(["http:", "https:"]), "must be an http(s) URL");
+  const cfg: StorageConfig = {
+    endpoint,
+    region: r.string("S3_REGION", "us-east-1", (v) => /^[a-z0-9-]{2,32}$/.test(v), "must be a region name such as us-east-1"),
+    accessKeyId: r.requiredString("S3_ACCESS_KEY", (v) => v.length >= 3 && v.length <= 128 && /^[\x21-\x7e]+$/.test(v), "must be 3-128 printable characters"),
+    secretAccessKey: r.requiredString("S3_SECRET_KEY", (v) => v.length >= 8 && v.length <= 256 && /^[\x21-\x7e]+$/.test(v), "must be 8-256 printable characters"),
+    bucket: r.requiredString("S3_BUCKET", (v) => /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v), "must be a valid bucket name (3-63 chars of a-z 0-9 . -)"),
+    connectTimeoutMs: r.int("S3_CONNECT_TIMEOUT_MS", 2_000, 100, 60_000),
+    requestTimeoutMs: r.int("S3_REQUEST_TIMEOUT_MS", 15_000, 100, 600_000),
+    coverMaxBytes: r.int("COVER_MAX_BYTES", 5 * 1024 * 1024, 1_024, 50 * 1024 * 1024),
+  };
+  return r.done(cfg);
+}
+
 // ---------- queue producer / worker (lecture 14; its OWN Redis, never the cache's) ----------
 export interface QueueConfig {
   queueRedisUrl: string;

@@ -36,6 +36,21 @@ services:
       - "127.0.0.1:56380:6379"
     volumes:
       - eventhub_queuedata:/data
+  # Lectures 24-25: local S3-compatible object storage (RustFS). A learning stand-in: verify durability,
+  # access control and lifecycle behaviour of a real provider before production. Loopback only, S3 API port
+  # only (the web console is not published), persistent volume, credentials from backend/.env (never committed).
+  object-storage:
+    image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    container_name: eventhub-s3
+    network_mode: bridge
+    environment:
+      RUSTFS_ACCESS_KEY: ${EVENTHUB_S3_ACCESS_KEY:?set EVENTHUB_S3_ACCESS_KEY in backend/.env}
+      RUSTFS_SECRET_KEY: ${EVENTHUB_S3_SECRET_KEY:?set EVENTHUB_S3_SECRET_KEY in backend/.env}
+    ports:
+      - "127.0.0.1:${EVENTHUB_S3_PORT:-56390}:9000"
+    volumes:
+      - eventhub_s3data:/data
 volumes:
   eventhub_pgdata:
   eventhub_queuedata:
+  eventhub_s3data:

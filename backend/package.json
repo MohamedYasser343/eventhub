@@ -17,6 +17,11 @@
     "experiment:observability": "tsx --env-file-if-exists=.env experiments/observability-demo.ts",
     "experiment:cache": "tsx --env-file-if-exists=.env experiments/cache-latency.ts",
     "experiment:concurrency": "tsx --env-file-if-exists=.env experiments/concurrency.ts",
+    "storage:init": "tsx --env-file-if-exists=.env src/storage/init-main.ts",
+    "storage:reconcile": "tsx --env-file-if-exists=.env src/storage/reconcile-main.ts",
+    "experiment:storage-multi": "tsx --env-file-if-exists=.env experiments/storage-multi-instance.ts",
+    "experiment:upload-memory": "tsx --env-file-if-exists=.env experiments/upload-memory.ts",
+    "experiment:s3-probe": "tsx --env-file-if-exists=.env experiments/s3-probe.ts",
     "bench:seed": "tsx --env-file-if-exists=.env experiments/bench/seed.ts",
     "bench:load": "tsx experiments/bench/load.ts"
   },
@@ -30,6 +35,8 @@
     "esbuild": false
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/context-async-hooks": "^2.12.1",
     "@opentelemetry/core": "^2.12.1",

@@ -185,11 +185,62 @@ Sources:
 - [x] Concepts, source limitations, discussion and assignment documented.
 - [x] Learning status updated independently in docs/PROGRESS.md.
 
-## Implementation evidence (coding agent; initially pending)
+## Implementation evidence (coding agent)
 
-No implementation or tests were performed in this documentation session.
+Status: implemented and verified by the commands below; **awaiting owner confirmation**. Date: 2026-11-29. Decision record: [ADR-023](../decisions/023-object-storage-covers.md) (proposed). Environment: Node v24.22.1, PostgreSQL 17 and RustFS (digest-pinned image) in local Docker on one Linux machine, loopback; synthetic data only.
 
-- [ ] Implementation or reproducible experiment.
-- [ ] Acceptance criteria demonstrated.
-- [ ] Negative cases and regression checks as applicable.
-- [ ] Implementation progress updated and learner confirmed.
+### What was built
+- `docker-compose.yml`: `object-storage` service (RustFS, loopback port 56390, no console, named volume, credentials from `backend/.env`). `.env.example` documents `S3_*`, `TEST_S3_*`, `COVER_MAX_BYTES`.
+- `migrations/008_assets.sql`: `assets` table (state machine, unique `object_key`, READY-implies-verified `CHECK`) and `events.cover_asset_id`.
+- `src/config.ts` `parseStorageConfig` (optional storage; errors name keys, never values), `src/storage/object-store.ts` (`ObjectStore` interface, SDK adapter, `StorageUnavailableError`, timeouts), `src/modules/assets/{image,repository,service,controller,reconcile}.ts`, error boundary maps storage outages to 503, `storage-close` shutdown step.
+- Routes: `PUT /api/v1/events/:id/cover` (raw body) and `GET /api/v1/events/:id/cover`. Scripts: `storage:init`, `storage:reconcile`, `experiment:s3-probe`, `experiment:storage-multi`, `experiment:upload-memory`.
+- Owner-approval items I proposed and applied (change if you disagree): 5 MiB limit, PNG/JPEG/WebP allowlist, 8192 px max side, SDK instead of a hand-written signer, RustFS as the local service.
+
+### Acceptance criteria
+| Criterion | Evidence |
+| --- | --- |
+| Organizer uploads/retrieves a cover; unauthenticated, attendee, wrong-owner, unknown event rejected without storage mutation | `test/covers.test.ts` tests 1-3: 401/403/403/404, zero asset rows and zero objects afterwards |
+| Bytes in object storage; DB has unique key + metadata, never URLs or secrets | test 1 reads the object back from storage and asserts the row has no `X-Amz`/URL/secret text; key matches `events/<id>/covers/<uuid>.png` |
+| Accessible after restart and through a second API instance, integrity checked | `npm run experiment:storage-multi`: uploaded through instance A, read through instance B and through A after kill + restart, sha256 IDENTICAL each time (local-disk fixture: 404 from the second instance and from the replaced one) |
+| Size and content allowlist from actual bytes; empty/malformed/oversize/unsupported rejected; disconnects bounded | tests 4 and 9, `test/image.test.ts`: 422 empty, 413, 415, 411 (chunked), 422 text-as-PNG, truncated PNG, JPEG declared as PNG, 9000 px; abrupt socket close mid-body leaves a FAILED row and no object |
+| Only verified assets READY; old cover survives a failed replacement | tests 5-6; DB `CHECK` makes READY imply size/sha256/type |
+| Storage down and DB failure after upload: controlled error, compensation or recoverable state; residual window documented and reconciled | `failure between object storage and PostgreSQL` suite: DB fault after upload leaves `READY, FAILED` rows and one object (the old cover); fault plus failed delete leaves an orphan object with a FAILED row until `reconcileAssets` removes both; unreachable store gives `StorageUnavailableError` (bounded) and a FAILED row, boundary answers 503 with a generic body |
+| Same filename never collides; concurrent replacements leave one active cover and never delete the winner | tests 5 and 7: 8 parallel PUTs, exactly one READY, `events.cover_asset_id` points at it, its object is the only one left and is served intact |
+| Buffering vs streaming measured | below |
+| Existing event/auth/cache/booking behaviour preserved | test 8 (event JSON and ETag unchanged); full suite below |
+
+### Provider probe (`npm run experiment:s3-probe`, RustFS)
+Conditional create (`If-None-Match: *`) on an existing key and a stale `If-Match` both return 412; the same for `CopyObject`. Presigned GET/PUT work with path-style addressing; a 1-second URL is rejected (403) after 2.5 s; a different method or a tampered key is rejected (403). Range 10-19 returns 206 with `Content-Range: bytes 10-19/100`; an unsatisfiable range returns 416 **without** a `Content-Range` header (differs from the RFC suggestion; noted, not worked around). Multipart create/upload/list/abort work and the aborted upload disappears from the open-upload list. `PutBucketLifecycleConfiguration` with `AbortIncompleteMultipartUpload` is accepted and read back; **whether this local service enforces it was not verified**.
+
+### Buffering vs streaming vs direct (`npm run experiment:upload-memory`)
+Three disposable servers, 8 concurrent uploads of 64 MiB (512 MiB total), loopback, three clean runs of the same command; RSS from `/proc/<pid>/status`, API byte counts from `/proc/<pid>/io` (`rchar`/`wchar`, sockets included).
+
+| Mode | Peak RSS (idle ~100 MiB) | API read / wrote | Time, throughput |
+| --- | --- | --- | --- |
+| buffer (whole body in memory, then PutObject) | 889 / 1002 / 1131 MiB | 512 / 512 MiB | 1.5-2.1 s, 245-347 MiB/s |
+| stream (hash + sniff Transform, PutObject(stream)) | 176 / 176 / 180 MiB | 512 / 512 MiB | 1.3-2.2 s, 235-408 MiB/s |
+| direct (presigned PUT; lecture 25 mode) | 101 / 102 / 102 MiB | about 0 / 0 MiB | 0.9-2.6 s, 198-554 MiB/s |
+
+Interpretation: buffering retains roughly the concurrent payload (8 x 64 MiB = 512 MiB, plus copies, transient peak above 1 GiB); streaming keeps memory near the idle level plus bounded SDK and socket buffers, **but the API still moves every byte in and out** (512 MiB each way), so streaming does not reduce bandwidth. Direct upload moves the bytes off the API entirely; its verification reads (done at finalize in lecture 25) are not included in this row. Backpressure is real here (RSS stayed flat while 512 MiB flowed) but it is not a hard ceiling: the figure includes SDK and kernel buffering. Throughput differences are within run-to-run noise on one machine with the client and server sharing CPUs; do not read them as a ranking.
+
+Two observations worth remembering: (1) the SDK silently truncated a body longer than the declared `ContentLength` (stored 5 bytes less), which is why the service counts bytes itself, compares with the header and confirms the stored size with `HEAD`; (2) a Transform in the middle gives hashing and sniffing at fixed memory at no extra bandwidth.
+
+### Residual crash window (documented, tested, not eliminated)
+Between "bytes stored" and "READY committed" a process crash or an unreachable database leaves an object plus a `PENDING/VERIFYING/FAILED` row. Nothing is served from such a row. `npm run storage:reconcile` (tested through `reconcileAssets`) expires rows past `expires_at` (15 minutes), deletes the objects of FAILED/REPLACED rows, and deletes objects that have no row at all once older than a grace period (default 10 minutes); it never touches READY rows or unexpired in-flight uploads (tested). Deleting an event removes its rows by cascade but not its objects: they are orphans for the sweep.
+
+### Commands run
+- `npm run typecheck`: clean.
+- `npm test`: **381 tests, 381 pass, 0 fail, 0 skipped** (previous baseline 360; 21 new: 3 image, 3 storage-config, 15 cover/failure tests). Two older tests that hard-coded the migration list and the shutdown step list were updated for migration 008 and the `storage-close` step.
+- `npm run migrate`, `npm run storage:init`, `npm run experiment:s3-probe`, `npm run experiment:storage-multi`, `npm run experiment:upload-memory` (output summarised above).
+
+### Not done / limitations
+- No delete-cover route and no event-delete hook for objects (deferred; orphan sweep covers it).
+- A client that sends fewer bytes than declared and then waits holds a request open until the server's own request timeout; no custom slow-upload timer was added.
+- Process shutdown while streaming relies on the existing graceful-shutdown deadline: at the deadline connections are closed, the request signal aborts the PUT and the compensation path runs; this was reasoned about but not exercised by a dedicated test.
+- Not verified on a real provider: durability claims, lifecycle enforcement, IAM policies. Image checks prove structure, not safety.
+- Direct/presigned upload, multipart, private signed downloads, ranges and CDN are lecture 25 (next).
+
+- [x] Implementation or reproducible experiment.
+- [x] Acceptance criteria demonstrated (see table; items listed under "Not done" are the exceptions).
+- [x] Negative cases and regression checks as applicable.
+- [ ] Implementation progress updated and learner confirmed (awaiting owner).

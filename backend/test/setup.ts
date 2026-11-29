@@ -28,3 +28,19 @@ if (queueUrl) {
 } else {
   delete process.env["QUEUE_REDIS_URL"];
 }
+
+// Lectures 24-25: object storage. Tests use TEST_S3_* only (loopback endpoint, bucket name ending in "-test",
+// because the helpers delete objects). Unset => the storage tests are skipped and the app runs without storage.
+const s3Endpoint = process.env["TEST_S3_ENDPOINT"];
+if (s3Endpoint) {
+  const host = new URL(s3Endpoint).hostname;
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new Error("TEST_S3_ENDPOINT must point at localhost");
+  const bucket = process.env["TEST_S3_BUCKET"] ?? "";
+  if (!bucket.endsWith("-test")) throw new Error(`refusing to run storage tests against bucket "${bucket}": its name must end with -test`);
+  process.env["S3_ENDPOINT"] = s3Endpoint;
+  process.env["S3_ACCESS_KEY"] = process.env["TEST_S3_ACCESS_KEY"] ?? "";
+  process.env["S3_SECRET_KEY"] = process.env["TEST_S3_SECRET_KEY"] ?? "";
+  process.env["S3_BUCKET"] = bucket;
+} else {
+  for (const k of ["S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET"]) delete process.env[k];
+}

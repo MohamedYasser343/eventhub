@@ -18,6 +18,22 @@ npm run experiment:explain   # EXPLAIN experiment on synthetic rows (TEST databa
 
 `npm test` requires `TEST_DATABASE_URL` (a database whose name ends in `_test`; it is truncated by the tests) and refuses anything else.
 
+## Object storage (lectures 24-25)
+
+Uploaded files (event covers) live in S3-compatible object storage, never on the API's disk. Local dev uses RustFS from `docker-compose.yml` (loopback only, credentials from `backend/.env`; see `.env.example`). Without `S3_ENDPOINT` the app still runs and the file routes answer 503.
+
+```bash
+npm run db:up                  # also starts the object store on 127.0.0.1:56390
+npm run migrate                # applies 008_assets.sql
+npm run storage:init           # creates the S3_BUCKET if missing
+npm run storage:reconcile      # reclaims abandoned uploads / orphan objects (safe to repeat)
+npm run experiment:s3-probe    # what THIS provider really supports (conditional writes, presign, ranges, multipart)
+npm run experiment:storage-multi   # local disk vs shared storage across two API processes
+npm run experiment:upload-memory   # buffering vs streaming vs direct upload: API memory and bytes
+```
+
+Tests use `TEST_S3_*` (a bucket whose name ends in `-test`; storage tests are skipped when unset).
+
 ## Run
 
 ```bash
