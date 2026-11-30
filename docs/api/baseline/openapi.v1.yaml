@@ -1,0 +1,682 @@
+openapi: 3.1.0
+info:
+  title: EventHub API
+  version: 1.0.0
+  summary: Learning-project HTTP API for events, accounts and bookings.
+  description: |
+    Describes the API AS IT BEHAVES today (lecture 29, ADR-027); it does not prescribe changes.
+
+    Scope: `/health*` and the versioned `/api/v1` events, accounts, tickets and booking operations.
+    Deliberately NOT described: the legacy unversioned event routes, `/internal/metrics`, OPTIONS/HEAD,
+    405 `Allow` answers, the `POST /bookings` 501 stub, covers/uploads/assets (binary and presigned
+    flows) and the `/events/{id}/stream` SSE feed (streaming semantics are not expressible here).
+
+    Error bodies are not one envelope today; each variant is modelled as it is sent.
+servers:
+  - url: http://localhost:3000
+    description: Local development (adjust the port to your PORT setting)
+tags:
+  - name: Health
+    description: Liveness and readiness probes
+  - name: Auth
+    description: Accounts and bearer sessions
+  - name: Events
+    description: Public reads; writes need an authenticated owner or admin
+  - name: Bookings
+    description: Atomic seat booking
+  - name: Tickets
+    description: Synthetic tickets
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      security: []
+      summary: Original health probe
+      responses:
+        '200':
+          description: Process answers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+  /health/live:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      security: []
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Process is alive
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+  /health/ready:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      security: []
+      summary: Readiness probe (PostgreSQL reachable, not draining)
+      responses:
+        '200':
+          description: Ready
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+        '503':
+          description: Not ready (database down) or draining (shutdown in progress)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      security: []
+      summary: Create an attendee account (any `role` in the body is ignored)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '409':
+          description: Username already taken
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422':
+          description: Invalid username or password (legacy shape, no `errors` array)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      security: []
+      summary: Exchange credentials for a bearer session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credentials' }
+      responses:
+        '200':
+          description: Session created
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: Invalidate the presented session token
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Logged out (no content)
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Identity behind the bearer token
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Current user
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/events:
+    get:
+      tags: [Events]
+      operationId: listEvents
+      security: []
+      summary: List events (filter, sort, paginate)
+      description: |
+        A repeated query key is a 400. Unknown keys are ignored. `city` is echoed but does not filter.
+        A page past the end is valid and returns an empty `data` array.
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive substring of the name (at most 100 characters)
+          schema: { type: string, maxLength: 100 }
+        - name: city
+          in: query
+          description: Echoed in `meta`; events have no city, so it does not filter
+          schema: { type: string }
+        - name: minSeats
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: sort
+          in: query
+          description: '`id`, `name` or `seats`; prefix `-` for descending. Ties are broken by id.'
+          schema: { type: string, pattern: '^-?(id|name|seats)$', default: id }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventList' }
+        '400': { $ref: '#/components/responses/BadQuery' }
+    post:
+      tags: [Events]
+      operationId: createEvent
+      summary: Create an event (admin or organizer)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventInput' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              description: URL of the new event
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/events/search:
+    get:
+      tags: [Events]
+      operationId: searchEvents
+      security: []
+      summary: Full-text search ranked by relevance
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search text, 1-100 characters after trimming
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of ranked matches
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResult' }
+        '400': { $ref: '#/components/responses/BadQuery' }
+  /api/v1/events/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Events]
+      operationId: getEvent
+      security: []
+      summary: Read one event (strong ETag, conditional GET)
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: The event
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '304':
+          description: Not modified (no content)
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Events]
+      operationId: replaceEvent
+      summary: Replace an event (owner or admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventInput' }
+      responses:
+        '200':
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    patch:
+      tags: [Events]
+      operationId: patchEvent
+      summary: Partially update an event (owner or admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventPatch' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Events]
+      operationId: deleteEvent
+      summary: Delete an event (owner or admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Deleted (no content)
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/events/{id}/bookings:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      tags: [Bookings]
+      operationId: createBooking
+      summary: Book seats (atomic; never oversells)
+      description: An empty body books one seat. A sold-out event is an expected outcome (409), not an error.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingInput' }
+      responses:
+        '201':
+          description: Booked
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingCreated' }
+        '400': { $ref: '#/components/responses/BadBody' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Not enough seats left
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SoldOutError' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMedia' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/events/{id}/tickets:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Tickets]
+      operationId: listEventTickets
+      security: []
+      summary: Synthetic general-admission tickets derived from the event (at most 3)
+      responses:
+        '200':
+          description: Tickets
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/EventTicket' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/me/tickets:
+    get:
+      tags: [Tickets]
+      operationId: listMyTickets
+      summary: The caller's own tickets
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Tickets
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/OwnedTicket' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/tickets/{id}:
+    get:
+      tags: [Tickets]
+      operationId: getMyTicket
+      summary: One of the caller's tickets (someone else's ticket is a 404)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The ticket
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnedTicket' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque session token from `POST /api/v1/auth/login`
+  headers:
+    NoStore:
+      description: Always `no-store`
+      schema: { type: string }
+    ETag:
+      description: Strong validator of the representation
+      schema: { type: string }
+  parameters:
+    EventId:
+      name: id
+      in: path
+      required: true
+      description: Positive integer event id (digits only, no leading zero)
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 999999999, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      description: Rejected (not capped) when outside 1..100
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+  responses:
+    BadBody:
+      description: Malformed JSON or body that is not valid UTF-8
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    BadQuery:
+      description: Invalid query parameter
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+    Unauthorized:
+      description: Missing or invalid bearer token
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge (adds `error="invalid_token"` when a token was sent)
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    Forbidden:
+      description: Authenticated but not allowed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    NotFound:
+      description: No such resource (or not visible to the caller)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    PayloadTooLarge:
+      description: Body exceeds the size limit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    UnsupportedMedia:
+      description: Content-Type is not application/json, or Content-Encoding is used
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+    Unprocessable:
+      description: Valid JSON that violates the contract
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationError' }
+    TooManyRequests:
+      description: Rate limited
+      headers:
+        Retry-After:
+          description: Seconds to wait
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SimpleError' }
+  schemas:
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, alive] }
+    Readiness:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [ready, not_ready, draining] }
+        checks:
+          type: object
+          additionalProperties: false
+          required: [database]
+          properties:
+            database: { type: string, enum: [up, down] }
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: '^[A-Za-z0-9_]{3,32}$' }
+        password: { type: string, minLength: 12, maxLength: 128, description: 'Length bounds as enforced by the server config; never returned' }
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, username, role]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        role: { type: string, enum: [attendee, organizer, admin] }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [token, tokenType, expiresAt, user]
+      properties:
+        token: { type: string }
+        tokenType: { type: string, const: Bearer }
+        expiresAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+    Event:
+      type: object
+      additionalProperties: false
+      required: [id, name, seats]
+      properties:
+        id: { type: integer, minimum: 1 }
+        name: { type: string }
+        seats: { type: integer, minimum: 0 }
+    EventInput:
+      description: Unknown keys (including `id`) are ignored by the server
+      type: object
+      required: [name, seats]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: Trimmed before the length check }
+        seats: { type: integer, minimum: 0, maximum: 100000 }
+    EventPatch:
+      description: At least one of `name` or `seats`; the merged result is validated like a full event
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        seats: { type: integer, minimum: 0, maximum: 100000 }
+    PageMeta:
+      type: object
+      required: [page, pageSize, total, totalPages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    EventList:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Event' }
+        meta:
+          allOf:
+            - $ref: '#/components/schemas/PageMeta'
+            - type: object
+              required: [sort, city, q, minSeats]
+              properties:
+                sort: { type: string }
+                city: { type: [string, 'null'] }
+                q: { type: [string, 'null'] }
+                minSeats: { type: [integer, 'null'] }
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Event' }
+        meta:
+          allOf:
+            - $ref: '#/components/schemas/PageMeta'
+            - type: object
+              required: [q]
+              properties:
+                q: { type: string }
+    BookingInput:
+      type: object
+      properties:
+        quantity: { type: integer, minimum: 1, maximum: 10, default: 1 }
+    Booking:
+      type: object
+      additionalProperties: false
+      required: [id, eventId, userId, quantity]
+      properties:
+        id: { type: integer }
+        eventId: { type: integer }
+        userId: { type: integer }
+        quantity: { type: integer, minimum: 1, maximum: 10 }
+    BookingCreated:
+      type: object
+      additionalProperties: false
+      required: [data, seatsLeft]
+      properties:
+        data: { $ref: '#/components/schemas/Booking' }
+        seatsLeft: { type: integer, minimum: 0 }
+    EventTicket:
+      type: object
+      additionalProperties: false
+      required: [ticketId, eventId, type]
+      properties:
+        ticketId: { type: string }
+        eventId: { type: integer }
+        type: { type: string, const: general }
+    OwnedTicket:
+      type: object
+      additionalProperties: false
+      required: [ticketId, eventId]
+      properties:
+        ticketId: { type: string }
+        eventId: { type: integer }
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [path, code, message]
+      properties:
+        path: { type: string, description: 'Dotted field path; empty for the whole body' }
+        code: { type: string }
+        message: { type: string }
+    SimpleError:
+      description: '`{ error }` only (401, 403, 404, 409 username, 413, 415, 429, malformed-JSON 400)'
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { type: string }
+    ValidationError:
+      description: 422 from event/booking validation and 400 from query validation
+      type: object
+      additionalProperties: false
+      required: [error, details, errors]
+      properties:
+        error: { type: string, enum: [Bad Request, Unprocessable Content] }
+        details: { type: array, items: { type: string } }
+        errors: { type: array, items: { $ref: '#/components/schemas/FieldError' } }
+    LegacyValidationError:
+      description: Register 422; `details` only, there is no `errors` array
+      type: object
+      additionalProperties: false
+      required: [error, details]
+      properties:
+        error: { type: string, const: Unprocessable Content }
+        details: { type: array, items: { type: string } }
+    SoldOutError:
+      type: object
+      additionalProperties: false
+      required: [error, code, detail]
+      properties:
+        error: { type: string, const: Conflict }
+        code: { type: string, const: SOLD_OUT }
+        detail: { type: string }

@@ -1,0 +1,25 @@
+# Lecture 29. Spec-only checks: no PostgreSQL/Redis/S3 services are started here.
+# The real-API conformance tests (backend/test/contract.test.ts) need those services and run in
+# `npm test` locally; running them in CI is a separate decision recorded in ADR-027.
+name: api-contract
+on:
+  pull_request:
+    paths: ["docs/api/**", "backend/**"]
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run api:lint      # structurally valid + lint rules
+      - run: npm run api:compat    # no breaking change against docs/api/baseline unless the baseline is updated in the PR
+      - run: npm run api:types && git diff --exit-code src/api-types.generated.ts  # generated types are current
+      - run: npm run typecheck     # server types still equal the contract types

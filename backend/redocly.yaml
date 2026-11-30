@@ -1,0 +1,8 @@
+# Lint policy for docs/api/openapi.yaml (lecture 29). Start from the recommended ruleset and
+# switch off only what does not apply to this project; each exception says why.
+extends:
+  - recommended
+rules:
+  info-license: off              # learning project, no license metadata to publish
+  no-server-example.com: off     # the only honest server is local development
+  operation-4xx-response: off    # health probes have no client-error outcome
