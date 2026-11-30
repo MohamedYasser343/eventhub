@@ -4,7 +4,7 @@
 - Playlist position: 29 in the EventHub sequence (distinct from creator topic numbering).
 - Date: 2026-11-30
 - Learning status: Complete (owner explicitly requested GitHub upload).
-- Implementation status: Awaiting learner review (implemented 2026-11-30; see evidence at the end).
+- Implementation status: Complete (owner confirmed 2026-11-30; see evidence at the end).
 - Source limitations: The learning session identified the video from its published metadata and outline; the full original transcript and recording were not independently reviewed. The explanations, tool examples and EventHub assignment below are supplementary teaching based on the OpenAPI standard, not a verbatim transcript.
 
 ## Learning objectives
@@ -290,5 +290,5 @@ Environment: Linux, Node v24.22.1, branch `feat/lecture-29-openapi`, local Postg
 
 - [x] Implementation or reproducible experiment.
 - [x] Negative cases and regression checks.
-- [ ] Acceptance criteria fully demonstrated (CI execution on GitHub and a browser check of the docs UI outstanding).
-- [ ] Learner confirmed.
+- [x] Acceptance criteria demonstrated, accepted by the owner with open limits: CI workflow not yet executed on GitHub, docs UI not opened in a browser.
+- [x] Learner confirmed (2026-11-30).
