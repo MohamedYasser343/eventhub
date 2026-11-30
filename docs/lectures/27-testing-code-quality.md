@@ -5,7 +5,7 @@
 - Playlist position: 27; course/video number: 26 (as identified in the learning session).
 - Date: 2026-11-29.
 - Learning status: Complete (owner explicitly requested GitHub upload).
-- Implementation status: Not started for this milestone.
+- Implementation status: Complete (owner confirmed 2026-11-30).
 - Source availability: the learning session used published video headings and partial transcript-derived material, not the complete recording or transcript. This note documents the actual teaching discussion; the complete source was not independently reverified at documentation time. EventHub examples, implementation suggestions and diagrams are supplementary explanations, not verbatim lecture claims.
 
 ## Learning objectives
@@ -318,4 +318,4 @@ Environment: Node v24.22.1, `tsx`, Node built-in test runner, local Docker Compo
 
 **Quality gate (documented, not enforced).** `cd backend && npm run typecheck && npm test`; optional `npm test -- --experimental-test-coverage` for the report. No lint/format tooling or CI/branch-protection changes were introduced (needs owner approval).
 
-**Not done / limitations.** No Testcontainers lab and no automated Stryker run (optional). The full authenticated E2E criterion relies on existing `bookings.test.ts` (401/404/409/identity/row checks); no new E2E was added. 424 -> 430 counts are single runs. Implementation status remains pending owner confirmation; changes are uncommitted.
+**Not done / limitations.** No Testcontainers lab and no automated Stryker run (optional). The full authenticated E2E criterion relies on existing `bookings.test.ts` (401/404/409/identity/row checks); no new E2E was added. 424 -> 430 counts are single runs. Owner confirmed implementation complete on 2026-11-30; PR #26.
