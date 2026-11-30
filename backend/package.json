@@ -26,16 +26,33 @@
     "bench:seed": "tsx --env-file-if-exists=.env experiments/bench/seed.ts",
     "bench:load": "tsx experiments/bench/load.ts",
     "experiment:realtime": "tsx --env-file-if-exists=.env --import ./test/setup.ts experiments/realtime-lab.ts",
-    "experiment:realtime-outage": "tsx --env-file-if-exists=.env --import ./test/setup.ts experiments/realtime-outage.ts"
+    "experiment:realtime-outage": "tsx --env-file-if-exists=.env --import ./test/setup.ts experiments/realtime-outage.ts",
+    "api:lint": "redocly lint ../docs/api/openapi.yaml",
+    "api:types": "openapi-typescript ../docs/api/openapi.yaml -o src/api-types.generated.ts",
+    "api:compat": "tsx tools/api-compat.ts ../docs/api/baseline/openapi.v1.yaml ../docs/api/openapi.yaml",
+    "api:baseline": "cp ../docs/api/openapi.yaml ../docs/api/baseline/openapi.v1.yaml",
+    "api:test": "tsx --env-file-if-exists=.env --import ./test/setup.ts --test test/contract.test.ts",
+    "api:docs": "tsx tools/serve-api-docs.ts",
+    "api:mock": "prism mock -p 4010 ../docs/api/openapi.yaml",
+    "api:check": "npm run api:lint && npm run api:compat && npm run typecheck"
   },
   "devDependencies": {
+    "@redocly/cli": "2.85.0",
+    "@stoplight/prism-cli": "5.16.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "openapi-typescript": "7.13.0",
+    "swagger-ui-dist": "5.36.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "yaml": "2.9.1"
   },
   "allowScripts": {
-    "esbuild": false
+    "esbuild": false,
+    "msgpackr-extract": false,
+    "@scarf/scarf": false
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",
@@ -52,5 +69,11 @@
     "jose": "^6.2.18",
     "pg": "^8.23.1",
     "redis": "^6.3.1"
+  },
+  "overrides": {
+    "postman-collection": {
+      "lodash": "4.18.1",
+      "uuid": "11.1.1"
+    }
   }
 }

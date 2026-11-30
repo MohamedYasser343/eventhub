@@ -4,7 +4,7 @@
 - Playlist position: 29 in the EventHub sequence (distinct from creator topic numbering).
 - Date: 2026-11-30
 - Learning status: Complete (owner explicitly requested GitHub upload).
-- Implementation status: Not started.
+- Implementation status: Complete (owner confirmed 2026-11-30; see evidence at the end).
 - Source limitations: The learning session identified the video from its published metadata and outline; the full original transcript and recording were not independently reviewed. The explanations, tool examples and EventHub assignment below are supplementary teaching based on the OpenAPI standard, not a verbatim transcript.
 
 ## Learning objectives
@@ -250,3 +250,45 @@ No implementation changes, tests, mock runs or benchmark measurements were perfo
 - [ ] Acceptance criteria demonstrated.
 - [ ] Negative cases and regression checks.
 - [ ] Implementation progress updated and learner confirmed.
+
+## Implementation evidence (coding agent, 2026-11-30)
+
+Environment: Linux, Node v24.22.1, branch `feat/lecture-29-openapi`, local PostgreSQL/Redis containers from the existing compose setup. Decisions: [ADR-027](../decisions/027-openapi-contract.md) (proposed).
+
+**Tools (pinned, devDependencies):** `@redocly/cli` 2.85.0, `openapi-typescript` 7.13.0, `ajv` 8.20.0, `ajv-formats` 3.0.1, `yaml` 2.9.1, `swagger-ui-dist` 5.36.0. Install scripts of `msgpackr-extract` and `@scarf/scarf` were not allowed (`allowScripts: false`). `@stoplight/prism-cli` 5.16.0 (pinned devDependency, added after owner approval; `npm audit` first reported 8 findings (7 high), all in Prism's dependency tree. `overrides` in `package.json` now pin `lodash` 4.18.1 and `uuid` 11.1.1 under `postman-collection`, removing 2 root findings; the mock conformance check still passes 4/4. One advisory remains: `@faker-js/faker` <=10.4.0 (GHSA-qxc2-j82w-r537, code execution via `helpers.fake` with attacker-controlled templates), reported as 6 high through the dependency chain. Overriding it to 10.6.0 crashes Prism at start-up (`faker.address` removed; `postman-collection` 4.5.0 and even 5.3.1 pin faker 5.5.3), so it is accepted: Prism only generates data from our local spec, never feeds untrusted templates to faker, and it is a dev-only tool that is not part of the API image.
+
+**Delivered:** `docs/api/openapi.yaml` (OpenAPI 3.1.0, 18 operations: 3 health, 4 auth, 7 events incl. search, 1 booking, 3 ticket reads), `redocly.yaml`, `backend/test/contract.test.ts` + `contract-lib.ts`, `backend/test/api-types.check.ts` + generated `src/api-types.generated.ts`, `backend/tools/api-compat.ts`, `docs/api/baseline/openapi.v1.yaml`, `backend/tools/serve-api-docs.ts`, `.github/workflows/api-contract.yml`. No file under `backend/src` was changed except the generated types file; controllers were only touched temporarily for the drift experiment.
+
+**Documented scope vs excluded:** covered: `/health`, `/health/live`, `/health/ready`, `/api/v1/auth/*`, `/api/v1/events` (list, search, get, create, put, patch, delete), `/events/{id}/bookings`, `/events/{id}/tickets`, `/me/tickets`, `/tickets/{id}`. Excluded: legacy unversioned routes, `/internal/metrics`, OPTIONS/HEAD, 405, `POST /bookings` (501 stub), covers/uploads/assets, SSE stream.
+
+**Commands and observed results**
+| Command | Result |
+| --- | --- |
+| `npm run api:lint` | "Your API description is valid" (first run: 9 errors + 10 warnings; fixed with explicit `security: []` on public operations and tag descriptions; 3 rules switched off in `redocly.yaml` with reasons) |
+| `npm run api:test` (8 tests) | 8/8 pass: success and failure outcomes (400, 401, 403, 404, 409, 415, 422, 304, 204, 200/201) for every documented group, empty-body booking, sold-out via a 3-seat event, plus a checker self-test (missing field, leaked field, wrong media type, undocumented status all rejected) |
+| `npm run api:types` + `npm run typecheck` | clean |
+| `npm run api:compat` | no breaking changes against the baseline |
+| `npm test` | 440/440 (432 existing + 8 contract). One earlier full run: 439/440, failing `process: during the drain delay readiness reports draining…` (15 s timeout); `shutdown.test.ts` alone passed 23/23 three times, with and without my changes, so it is the known load-sensitive process test, not caused by this change |
+
+**Controlled drift (not committed):** renamed `seatsLeft` to `seatsRemaining` in `bookings/controller.ts`. `api:test` failed in the booking test: `body violates the schema for post /api/v1/events/{id}/bookings 201: data must have required property 'seatsLeft', data must NOT have additional properties` (7/8 passing). After `git checkout` of the file the suite passed 8/8 and `git status` showed no source change.
+
+**Compile-time experiment:** renaming `Booking.quantity` to `qty` made `tsc` fail in the repository and in `test/api-types.check.ts` (TS2344); restored, typecheck clean. Limit: types check shape only, nothing at runtime.
+
+**Compatibility detection (disposable copies of the spec):** making `quantity` required in `BookingInput` -> `request: property "quantity" is now required` (exit 1); removing `seatsLeft` from the 201 response -> `property "seatsLeft" removed` (exit 1); renaming `/me/tickets` -> `operation removed` (exit 1).
+
+**Mock server (Prism 5.16.0, no database):** `npm run api:mock` served on :4010; `npx tsx experiments/mock-conformance.ts` fetched `GET /api/v1/events/1`, `GET /api/v1/events?limit=2`, `POST /api/v1/events/1/bookings` (201) and `GET /api/v1/auth/me` and ran each through the contract checker: 4/4 ok, exit 0. Mock data is Prism's generated placeholders (`"string"`, `0`), schema-valid only.
+
+**Interactive docs:** `tools/serve-api-docs.ts` served `/` (200), `/openapi.yaml` (200, same file), `swagger-ui-bundle.js` and `.css` (200) and refused `/ui/../package.json` (404). The page was not opened in a browser, so the rendered UI is unverified.
+
+**Not done / limitations**
+- Mock server: see "Mock server" above; CI does not run it.
+- CI: no workflow existed. The added workflow runs lint, compat, generated-types and typecheck only and was never executed by GitHub. Contract tests need PostgreSQL/Redis and are not in CI.
+- Documented but untested by contract tests: 413, 429, 503 readiness, covers/uploads/assets, SSE. 
+- Observed API facts the contract records rather than fixes: four different error shapes; `POST /events/{id}/bookings` accepts an empty body; `city` is echoed but does not filter; booking input permits unknown keys (not rejected).
+- The compat script is minimal (see its header); real use should adopt a dedicated tool.
+- Proposals for owner review (behavior not changed): unify error envelopes; serve the docs from the API process.
+
+- [x] Implementation or reproducible experiment.
+- [x] Negative cases and regression checks.
+- [x] Acceptance criteria demonstrated, accepted by the owner with open limits: CI workflow not yet executed on GitHub, docs UI not opened in a browser.
+- [x] Learner confirmed (2026-11-30).
