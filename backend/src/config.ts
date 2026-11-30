@@ -161,6 +161,8 @@ export function parseRealtimeConfig(env: Env): RealtimeConfig {
 // ---------- HTTP server ----------
 export interface ServerConfig {
   appEnv: AppEnv;
+  /** Lecture 28 (factor VII): interface to bind. Default loopback (unchanged); containers set 0.0.0.0. */
+  host: string;
   port: number;
   corsOrigin: string;
   logRequests: boolean;
@@ -178,6 +180,7 @@ export function parseServerConfig(env: Env): ServerConfig {
   const r = new Reader(env);
   const appEnv = r.oneOf("APP_ENV", APP_ENVS, "development");
   const port = r.int("PORT", 8080, 1, 65_535);
+  const host = r.string("HOST", "127.0.0.1", (v) => isIP(v) !== 0, "must be an IP address such as 127.0.0.1 or 0.0.0.0");
   const corsOrigin = r.string("CORS_ORIGIN", "http://localhost:3000", isHttpOrigin, "must be an http(s) origin such as http://localhost:3000 (no path)");
   const logRequests = r.flag01("LOG_REQUESTS");
   const logLevel = r.oneOf("LOG_LEVEL", LOG_LEVELS, "info");
@@ -199,7 +202,7 @@ export function parseServerConfig(env: Env): ServerConfig {
     "must be 1-16 comma-separated IP addresses (not hostnames)",
   );
   const trustedProxies = proxiesRaw ? proxiesRaw.split(",").map((p) => p.trim()) : [];
-  return r.done({ appEnv, port, corsOrigin, logRequests, logLevel, seedDemoUsers, shutdownTimeoutMs, shutdownDrainDelayMs, trustedProxies });
+  return r.done({ appEnv, host, port, corsOrigin, logRequests, logLevel, seedDemoUsers, shutdownTimeoutMs, shutdownDrainDelayMs, trustedProxies });
 }
 
 // ---------- object storage (lectures 24-25) ----------

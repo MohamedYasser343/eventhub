@@ -395,7 +395,13 @@ if (isMain) {
   // Registered before seeding/listening: a signal during startup still gets the full sequence.
   installSignalHandlers(shutdown);
   if (config.seedDemoUsers) await seedDemo(auth, pool); // same as `npm run seed`
-  server.listen(config.port, "127.0.0.1", () => {
-    console.log(`EventHub listening on http://127.0.0.1:${config.port}`);
+  // Lecture 28 (factor VII): a port that cannot be bound is a startup error with a clear message and exit code 1,
+  // not an unhandled 'error' event with a stack trace.
+  server.once("error", (err: NodeJS.ErrnoException) => {
+    console.error(`cannot listen on ${config.host}:${config.port}: ${err.code ?? err.message}`);
+    process.exit(1);
+  });
+  server.listen(config.port, config.host, () => {
+    console.log(`EventHub listening on http://${config.host}:${config.port}`);
   });
 }

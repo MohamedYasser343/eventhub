@@ -233,3 +233,28 @@ test("valid-looking but unreachable database is NOT a config error: it starts, r
     await r.stop();
   }
 });
+
+// Lecture 28 (factor VII): the listen interface is configuration, loopback by default.
+test("HOST defaults to loopback, accepts an IP and rejects hostnames or empty values (lecture 28)", () => {
+  assert.equal(parseServerConfig({}).host, "127.0.0.1");
+  assert.equal(parseServerConfig({ HOST: "0.0.0.0" }).host, "0.0.0.0");
+  for (const bad of ["", "localhost", "999.1.1.1"]) {
+    assert.throws(() => parseServerConfig({ HOST: bad }), (e) => e instanceof ConfigError && e.problems[0]!.startsWith("HOST must be an IP address"));
+  }
+});
+
+// Lecture 28 (factor VII): an occupied port is a controlled startup failure, not an unhandled 'error' event.
+test("API: occupied port exits 1 with a one-line message, no stack trace (lecture 28)", async () => {
+  const { createServer } = await import("node:net");
+  const blocker = createServer();
+  await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
+  const port = (blocker.address() as { port: number }).port;
+  try {
+    const r = await run(["src/server.ts"], { PORT: String(port), DATABASE_URL: goodDb });
+    assert.equal(r.code, 1);
+    assert.match(r.out, new RegExp(`cannot listen on 127\\.0\\.0\\.1:${port}: EADDRINUSE`));
+    assert.doesNotMatch(r.out, /Unhandled 'error' event| at /);
+  } finally {
+    blocker.close();
+  }
+});
