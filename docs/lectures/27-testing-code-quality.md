@@ -294,3 +294,28 @@ Preserve the teaching material. Append environment, commands, actual results, re
 - [ ] Acceptance criteria demonstrated.
 - [ ] Negative cases and regression checks.
 - [ ] Implementation progress updated and learner confirmed.
+
+### Implementation evidence (coding agent, 2026-11-30)
+
+Environment: Node v24.22.1, `tsx`, Node built-in test runner, local Docker Compose services (`npm run db:up`: PostgreSQL 17, two Redis, RustFS), database `eventhub_test`. Baseline taken on main after pulling the lecture note.
+
+| Check | Command (from `backend/`) | Result |
+| --- | --- | --- |
+| Baseline | `npm run typecheck`; `npm test` | typecheck clean; 424/424 pass, ~101 s (one run) |
+| After changes | `npm run typecheck`; `npm test --experimental-test-coverage` (see Coverage) | typecheck clean; **430/430 pass** (one run, 6 new tests) |
+
+**Inventory.** Unit-only: `validation`, `router`, `jwt-lab`, `image`, parts of `config`. HTTP against the real app: `routing-v1`, `rest-api-design`, `validation-http`, `auth`, `modify-event`, `head-options-cors`. Real PostgreSQL: `bookings`, `postgres`, `scaling`, `realtime`. Gaps found: `validateBookingInput` in `src/modules/bookings/service.ts` (used by the real route) had no direct unit test (`validation.test.ts` tests an older function of the same name in `src/validation.ts`); exact remaining capacity and zero stock had no explicit test on the booking route.
+
+**Tests added (6).** `test/booking-input.test.ts` (4 unit tests: default quantity, inclusive bounds 1 and `MAX_QUANTITY`, zero/negative/over-max/fractional/NaN/Infinity/non-number, non-object body). `test/bookings.test.ts` (2 integration tests over HTTP + PostgreSQL: exact remaining capacity then sold out, stock never negative; zero stock refuses valid requests and writes nothing). They passed on first run because they pin existing behavior; no red/green cycle was needed for them, so the red/green evidence below comes from the mutation and flaky-test work.
+
+**Mutation experiments (manual, source restored with `git checkout` afterwards).**
+1. Capacity check `seats >= $2` -> `seats > $2` in `src/modules/bookings/repository.ts`: 3 of 11 tests in `bookings.test.ts` failed (100/10 single process, 100/10 two processes, new exact-capacity test). The pre-existing concurrency tests already kill this mutant, so it does not show a gap in the old suite. An attempt to run the file without the new test (`--test-name-pattern`) did not exclude it, so no with/without comparison was made.
+2. `q > MAX_QUANTITY` -> `q >= MAX_QUANTITY` in `validateBookingInput`: the 9 pre-existing tests in `bookings.test.ts` all passed (mutant survived: no test sent exactly 10 seats); the new zero-stock test (sends 10, expects 409, got 422) and the new unit bounds test failed (mutant killed). Limitation: other test files (`realtime`, `layers`, `validation-http`) were not completed against this mutant (run timed out), so survival is verified only for the old `bookings.test.ts`. One interrupted run left the mutant in the working tree; it was found and reverted before continuing.
+
+**Flaky-test investigation.** `data written before an app restart is readable after it` (`test/postgres.test.ts`) and `process: SIGINT is handled like SIGTERM` (`test/shutdown.test.ts`), each run 15 times in isolation: SIGINT 15/15 pass (no failure reproduced; no cause claimed). Restart test: 14/15 pass, run 6 hung until the 90 s timeout. Log of that run: `EADDRINUSE` on 127.0.0.1:33234 — the test picked a random port in 20000-40000 (overlaps Linux's ephemeral range), the child server died before printing "listening", and the test waited forever. Fix: the test now asks the OS for a free port (`listen(0)`) and rejects if the child exits before listening. After the fix: 15/15 pass. This is one observed failure; that it explains the restart failures recorded in lectures 22-23 is a hypothesis, not verified. The same random-port pattern remains in `config.test.ts`, `realtime.test.ts` and `shutdown.test.ts` (not changed).
+
+**Coverage.** `node --test --experimental-test-coverage` (Node's built-in V8 coverage; no extra dependency), `--test-coverage-include='src/**'`, whole suite serial: all files line 98.57 %, branch 91.36 %, functions 91.90 %. `src/modules/bookings/*` is 100 % line/branch/function. Largest gaps: `src/db/seed.ts` 54.8 % lines (demo seeding, only exercised by the restart test), `object-store.ts` branch 69.7 %, `redis-broker.ts` branch 72.2 % / functions 66.7 %, `realtime/controller.ts` branch 77.8 %, `assets/controller.ts` lines 87.8 %. Coverage measures execution only: mutant 2 survived the old bookings tests although `bookings/service.ts` is fully covered. No coverage threshold was set.
+
+**Quality gate (documented, not enforced).** `cd backend && npm run typecheck && npm test`; optional `npm test -- --experimental-test-coverage` for the report. No lint/format tooling or CI/branch-protection changes were introduced (needs owner approval).
+
+**Not done / limitations.** No Testcontainers lab and no automated Stryker run (optional). The full authenticated E2E criterion relies on existing `bookings.test.ts` (401/404/409/identity/row checks); no new E2E was added. 424 -> 430 counts are single runs. Implementation status remains pending owner confirmation; changes are uncommitted.

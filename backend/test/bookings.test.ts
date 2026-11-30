@@ -67,6 +67,25 @@ describe("booking invariant", () => {
     assert.equal((await rows(1)).n, 0);
   });
 
+  // Lecture 27: boundaries of the invariant over real HTTP + PostgreSQL.
+  test("exact remaining capacity is accepted (seats >= quantity), then the event is sold out", async () => {
+    await resetEvents([{ id: 1, name: "Exact", seats: 5 }]);
+    assert.equal((await post(ctx.base, 1, buyers[0]!.token, { quantity: 2 })).status, 201);
+    assert.equal((await post(ctx.base, 1, buyers[1]!.token, { quantity: 3 })).status, 201); // exactly the 3 that remain
+    assert.equal(await stock(1), 0);
+    assert.equal((await post(ctx.base, 1, buyers[2]!.token, { quantity: 1 })).status, 409);
+    assert.deepEqual(await rows(1), { n: 2, q: 5 });
+    assert.equal(await stock(1), 0, "a refused request does not push stock negative");
+  });
+
+  test("zero stock: every valid request is refused and nothing is written", async () => {
+    await resetEvents([{ id: 1, name: "Empty", seats: 0 }]);
+    assert.equal((await post(ctx.base, 1, buyers[0]!.token)).status, 409);
+    assert.equal((await post(ctx.base, 1, buyers[0]!.token, { quantity: 10 })).status, 409);
+    assert.equal(await stock(1), 0);
+    assert.equal((await rows(1)).n, 0);
+  });
+
   test("failure after the decrement and before the insert: rollback, stock intact, next booking works", async () => {
     await resetEvents([{ id: 1, name: "Fault", seats: 5 }]);
     let armed = true;
