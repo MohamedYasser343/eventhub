@@ -219,4 +219,35 @@ No implementation changes, tests or benchmark runs were performed by the learnin
 - [ ] Audit and reproducible experiments.
 - [ ] Acceptance criteria demonstrated or explicit gaps documented.
 - [ ] Negative cases and regression checks.
-- [ ] Implementation progress updated and owner confirmed.
+- [x] Implementation progress updated and owner confirmed (2026-11-30).
+
+### Implementation evidence (coding agent, 2026-11-30)
+
+Environment: Linux, host Node v24.22.1 / npm 11.19.1, Docker 29.10.0, PostgreSQL 17.11, Redis 7.4.12, local compose services, base commit `9e0b533`, branch `feat/lecture-28-twelve-factor-audit`. Disposable databases `audit_a`/`audit_b`, Redis logical dbs 3/4, buckets `audit-a`/`audit-b`; synthetic data only; all removed afterwards. Reproduce: `bash experiments/twelve-factor-audit.sh envs` (then `cleanup`); the multi-instance, worker and log checks used `scale/replicas.sh`, `npm run jobs:worker|jobs:enqueue` and `LOG_REQUESTS=1` as shown in the commands below. Container image: `docker build -t eventhub-api:audit-host backend` (id `sha256:7b0dd4c1…`, Node v24.22.3 inside).
+
+#### Audit matrix
+
+| # | Factor | Status | Evidence | Risk / minimum fix |
+| --- | --- | --- | --- | --- |
+| I | Codebase | Demonstrated | One repository; tested build = `9e0b533` + this branch; envs A/B ran the same image. | Revision is not stamped into the image; add a build arg if releases are tracked. |
+| II | Dependencies | Partial | `npm ci --ignore-scripts` from lockfile in a clean copy: 0 vulnerabilities; `tsc --noEmit` clean. | No `engines`/`.nvmrc`: host 24.22.1 vs container 24.22.3. Propose pinning. |
+| III | Config | Demonstrated | Same image under two env sets (ports 18081/18082, separate DB/Redis/queue prefix/bucket); no rebuild. Missing `DATABASE_URL`, `PORT=abc`, `mysql://` URL all exit 1 naming the key, never the value. | None found. |
+| IV | Backing services | Partial | PostgreSQL, Redis, queue Redis and S3 are all URL/env driven; env isolation verified (`/events` differs per env). Redis unreachable: API still ready (200), cache is optional. | Residual difference: RustFS vs a real S3; endpoint-switching to a second service type was not tested. |
+| V | Build, release, run | Gap | Image id identical for both containers. But there is no compile step: `tsx` transpiles at start-up. | Proposed (not implemented): compile to `dist/`, run `node dist/server.js`. Needs approval. |
+| VI | Processes | Partial | Login on API1, `/auth/me` on API2 OK (sessions in PostgreSQL). Booking on API1; API1 `kill -9` and replaced; data persisted. 10 concurrent bookings over both APIs: 4×201, 6×409, `seats=0`, 5 bookings for 5 seats. Gap: `/me/tickets` uses `InMemoryTicketRepository` ([server.ts:77](../../backend/src/server.ts)) and returned `[]` after the booking. | Legacy ticket lab route is per-process; real bookings are in PostgreSQL. Propose removing or migrating it. |
+| VII | Port binding | Fixed (was gap) | Before: bridge + `-p` gave `000`; `--network host` gave 200. After `HOST=0.0.0.0` in the image: `/health/live` 200 via `-p`. Occupied port before: unhandled `'error'` stack trace; after: one line, exit 1. | See ADR-026. |
+| VIII | Concurrency | Demonstrated (one run) | 8 jobs (`slow:1000`): 1 worker 8.6 s, 2 workers 4.9 s, enqueue time included; API replicas scaled separately. No linear-scaling claim; pool per process is `DB_POOL_MAX` (default 10). | Total connections = processes × pool; cap against Postgres limits. |
+| IX | Disposability | Demonstrated | API SIGTERM: all shutdown steps logged, exit 0, 3 ms. Worker `crash-after-send` (exit 137) then a second worker completed the job; `mock_provider_sent` stayed at 1 row. Lecture 19 tests (`shutdown.test.ts`) passed in the regression run. | Idempotency relies on the mock provider's key; real providers need the same. |
+| X | Dev/prod parity | Partial | Same engines locally (PostgreSQL 17.11, Redis 7.4, S3-compatible). Production is unknown: no deployment exists. | Document versions; RustFS is not S3. |
+| XI | Logs | Demonstrated | JSON on stdout, nothing on stderr; `service`, `requestId` (honours `x-request-id`), `traceId`, `userId`; password and connection string absent (0 matches). | Start-up banner is plain text, not JSON (minor). |
+| XII | Admin processes | Demonstrated | `npm run migrate` twice: applied, then "up to date", exit 0. Three concurrent runners on an empty DB: all exit 0, 10 migration rows, no duplicates (advisory lock). | Migrations are forward-only; rollback of an artifact does not undo schema. |
+
+#### Changes made (scoped to the findings)
+- `HOST` setting (default `127.0.0.1`, IP only) in `src/config.ts`; `src/server.ts` listens on it; `Dockerfile` sets `HOST=0.0.0.0`; `.env.example` documents it.
+- Occupied port: `server.once("error")` logs `cannot listen on HOST:PORT: CODE` and exits 1.
+- Tests added in `test/config.test.ts`: `HOST` default/accept/reject, and occupied-port exit. Decision: [ADR-026](../decisions/026-twelve-factor-audit.md) (proposed).
+
+#### Regression and limitations
+- First full `npm test` after the changes: 431/432, the one failure being `provider slower than the processing timeout is a transient failure, not a hang` (jobs). Re-run alone with the changes: 17/17 twice. With the source changes stashed, the same file failed that test once (16/17), so it is a pre-existing flaky timing test, not caused by this work (already noted in the lecture 18 evidence).
+- Second full run: `npm test` 432/432, 0 failed; `npm run typecheck` clean.
+- Not tested: real reverse proxy or orchestrator, zero-downtime rollout, SIGTERM during a long in-flight HTTP request outside the lecture 19 tests, a real S3 or email provider, any production environment. Simulations are single runs on one machine, not benchmarks.

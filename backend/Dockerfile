@@ -4,6 +4,8 @@
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# Lecture 28: bind all interfaces inside the container (the default 127.0.0.1 is unreachable through a published port).
+ENV HOST=0.0.0.0
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts && npm cache clean --force
 COPY tsconfig.json ./
