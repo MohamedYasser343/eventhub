@@ -255,7 +255,7 @@ No implementation changes, tests, mock runs or benchmark measurements were perfo
 
 Environment: Linux, Node v24.22.1, branch `feat/lecture-29-openapi`, local PostgreSQL/Redis containers from the existing compose setup. Decisions: [ADR-027](../decisions/027-openapi-contract.md) (proposed).
 
-**Tools (pinned, devDependencies):** `@redocly/cli` 2.85.0, `openapi-typescript` 7.13.0, `ajv` 8.20.0, `ajv-formats` 3.0.1, `yaml` 2.9.1, `swagger-ui-dist` 5.36.0. Install scripts of `msgpackr-extract` and `@scarf/scarf` were not allowed (`allowScripts: false`). Prism 5.16.0 is referenced by `npm run api:mock` via `npx` only.
+**Tools (pinned, devDependencies):** `@redocly/cli` 2.85.0, `openapi-typescript` 7.13.0, `ajv` 8.20.0, `ajv-formats` 3.0.1, `yaml` 2.9.1, `swagger-ui-dist` 5.36.0. Install scripts of `msgpackr-extract` and `@scarf/scarf` were not allowed (`allowScripts: false`). `@stoplight/prism-cli` 5.16.0 (pinned devDependency, added after owner approval; `npm install` reports 8 audit findings, 7 high, all in this dev-only tool tree and not reviewed).
 
 **Delivered:** `docs/api/openapi.yaml` (OpenAPI 3.1.0, 18 operations: 3 health, 4 auth, 7 events incl. search, 1 booking, 3 ticket reads), `redocly.yaml`, `backend/test/contract.test.ts` + `contract-lib.ts`, `backend/test/api-types.check.ts` + generated `src/api-types.generated.ts`, `backend/tools/api-compat.ts`, `docs/api/baseline/openapi.v1.yaml`, `backend/tools/serve-api-docs.ts`, `.github/workflows/api-contract.yml`. No file under `backend/src` was changed except the generated types file; controllers were only touched temporarily for the drift experiment.
 
@@ -276,17 +276,19 @@ Environment: Linux, Node v24.22.1, branch `feat/lecture-29-openapi`, local Postg
 
 **Compatibility detection (disposable copies of the spec):** making `quantity` required in `BookingInput` -> `request: property "quantity" is now required` (exit 1); removing `seatsLeft` from the 201 response -> `property "seatsLeft" removed` (exit 1); renaming `/me/tickets` -> `operation removed` (exit 1).
 
+**Mock server (Prism 5.16.0, no database):** `npm run api:mock` served on :4010; `npx tsx experiments/mock-conformance.ts` fetched `GET /api/v1/events/1`, `GET /api/v1/events?limit=2`, `POST /api/v1/events/1/bookings` (201) and `GET /api/v1/auth/me` and ran each through the contract checker: 4/4 ok, exit 0. Mock data is Prism's generated placeholders (`"string"`, `0`), schema-valid only.
+
 **Interactive docs:** `tools/serve-api-docs.ts` served `/` (200), `/openapi.yaml` (200, same file), `swagger-ui-bundle.js` and `.css` (200) and refused `/ui/../package.json` (404). The page was not opened in a browser, so the rendered UI is unverified.
 
 **Not done / limitations**
-- **Mock server not demonstrated.** The first `npx` fetch of Prism hit a network reset; the retry was blocked by the session's permission policy, so no mock response was produced or validated. Acceptance criterion 2 is partly open: owner decision needed (allow the `npx` download, or add Prism as a pinned devDependency).
+- Mock server: see "Mock server" above; CI does not run it.
 - CI: no workflow existed. The added workflow runs lint, compat, generated-types and typecheck only and was never executed by GitHub. Contract tests need PostgreSQL/Redis and are not in CI.
 - Documented but untested by contract tests: 413, 429, 503 readiness, covers/uploads/assets, SSE. 
 - Observed API facts the contract records rather than fixes: four different error shapes; `POST /events/{id}/bookings` accepts an empty body; `city` is echoed but does not filter; booking input permits unknown keys (not rejected).
 - The compat script is minimal (see its header); real use should adopt a dedicated tool.
 - Proposals for owner review (behavior not changed): unify error envelopes; serve the docs from the API process.
 
-- [x] Implementation or reproducible experiment (mock demo outstanding).
+- [x] Implementation or reproducible experiment.
 - [x] Negative cases and regression checks.
-- [ ] Acceptance criteria fully demonstrated (mock server, CI execution, browser check outstanding).
+- [ ] Acceptance criteria fully demonstrated (CI execution on GitHub and a browser check of the docs UI outstanding).
 - [ ] Learner confirmed.

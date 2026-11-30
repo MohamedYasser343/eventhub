@@ -33,11 +33,12 @@
     "api:baseline": "cp ../docs/api/openapi.yaml ../docs/api/baseline/openapi.v1.yaml",
     "api:test": "tsx --env-file-if-exists=.env --import ./test/setup.ts --test test/contract.test.ts",
     "api:docs": "tsx tools/serve-api-docs.ts",
-    "api:mock": "npx --yes @stoplight/prism-cli@5.16.0 mock -p 4010 ../docs/api/openapi.yaml",
+    "api:mock": "prism mock -p 4010 ../docs/api/openapi.yaml",
     "api:check": "npm run api:lint && npm run api:compat && npm run typecheck"
   },
   "devDependencies": {
     "@redocly/cli": "2.85.0",
+    "@stoplight/prism-cli": "5.16.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
     "ajv": "8.20.0",
