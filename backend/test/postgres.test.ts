@@ -1,6 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import pg from "pg";
 import { pool } from "../src/db/pool.ts";
 import { migrate } from "../src/db/migrate.ts";
@@ -208,7 +209,16 @@ test.describe("inventory lab", () => {
 // ---------- persistence: restart the backend PROCESS, same database ----------
 test("data written before an app restart is readable after it (users and, since lecture 22, sessions included)", async () => {
   await resetEvents();
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  // Ask the OS for a free port instead of guessing: a random pick in 20000-40000 can collide with an
+  // ephemeral port in use (observed once: EADDRINUSE, the child died and this test hung until timeout).
+  const port = await new Promise<number>((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as { port: number };
+      s.close(() => resolve(port));
+    });
+  });
   const start = () =>
     new Promise<{ stop: () => Promise<void>; out: string[] }>((resolve, reject) => {
       const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
@@ -221,6 +231,7 @@ test("data written before an app restart is readable after it (users and, since 
         if (out.some((l) => l.includes("listening"))) resolve({ out, stop: () => new Promise((r) => { child.once("exit", () => r()); child.kill("SIGTERM"); }) });
       });
       child.on("error", reject);
+      child.once("exit", (code) => reject(new Error(`server exited with code ${code} before listening`))); // fail fast, never hang
     });
   const login = async (password: string) => {
     const r = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, { method: "POST", headers: { ...JSON_H, "X-Test-Anon": "1" }, body: JSON.stringify({ username: "demo_organizer", password }) });
