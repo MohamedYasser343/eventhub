@@ -20,6 +20,6 @@ The API had no machine-readable description; consumers and tests relied on prose
 ## Trade-offs and consequences
 - The contract and the code can still disagree where no test looks (documented-but-untested: 429, 413, 503 readiness, covers/uploads, SSE). The contract tests are samples, not proof.
 - The compat script is intentionally smaller than a real tool; it can miss breaking changes it does not model.
-- The mock server is Prism 5.16.0, a pinned devDependency (`npm run api:mock`); its dependency tree has npm audit findings (dev-only, unreviewed).
+- The mock server is Prism 5.16.0, a pinned devDependency (`npm run api:mock`); `overrides` fix lodash and uuid; one faker advisory remains accepted (override breaks Prism; dev-only, no untrusted templates; see evidence). Revisit when Prism or postman-collection moves off faker 5.
 - No runtime response validation was added to the server (deferred by the assignment).
 - Reversible: delete `docs/api`, the test files, `tools/`, the generated types and the devDependencies; no production code changed.
