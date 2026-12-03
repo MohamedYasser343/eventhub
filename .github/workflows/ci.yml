@@ -2,8 +2,8 @@
 #   test   - typecheck + the full test suite against real PostgreSQL / Redis / queue Redis / RustFS service containers
 #   image  - build the runtime image ONCE, scan it (Trivy), and publish it to GHCR (push events only)
 # Supply chain: every third-party action / image is pinned to a commit SHA or digest (tags are mutable), the default
-# token is read-only, and only the publish step gets packages:write. Pull requests (including forks) build and scan
-# but never receive write credentials or publish. Publishing happens on pushes to this repository's branches
+# token is read-only, and only the image job gets packages:write. Pull requests build and scan but never publish
+# (fork PRs get a read-only token regardless). Publishing happens on pushes to this repository's branches
 # (pushing requires write access); deploying the resulting digest is a separate, local, approval-gated step
 # (backend/deploy/deploy.sh). Required checks on main are configured in repository settings (see docs/runbooks/deploy.md).
 name: ci

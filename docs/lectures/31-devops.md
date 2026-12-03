@@ -164,7 +164,7 @@ Status: **awaiting learner review** (not confirmed by the owner). Environment: L
 - `.github/workflows/ci.yml`:
   - `test`: typecheck, build, then the full suite against PostgreSQL 17, two Redis instances and RustFS service containers.
   - `image` (needs `test`): one build, a Trivy scan (fails on fixable HIGH/CRITICAL), a CycloneDX SBOM, and a GHCR publish on push events only.
-  - Hardening: actions pinned by SHA; Trivy pinned by digest; read-only default token. `api-contract.yml` actions were re-pinned to SHAs too.
+  - Hardening: actions pinned by SHA; Trivy pinned by digest; read-only default token. `api-contract.yml` actions were re-pinned to SHAs too (unverified: that workflow runs only on pull requests and has not run since).
 - `backend/deploy/`:
   - `compose.yml`: isolated `eventhub-staging` and `eventhub-prodlike` projects.
   - `deploy.sh`: init-env, deploy, rollback and status; digest-only, with staging-pass and approval gates, a per-environment lock, a one-off migration, readiness and smoke gates, and automatic restore.
@@ -179,12 +179,12 @@ Status: **awaiting learner review** (not confirmed by the owner). Environment: L
 | --- | --- | --- |
 | 47096067885 | 5cf3a1e | `test` failed: 465/467 (`jobs.test.ts` timeout test, `webhooks.test.ts` refund-overtake test); `image` skipped, nothing published. This was the first time the full suite ran in CI. |
 | 47096918560 | cc1edca | `test` passed 468/468. `image` was **blocked by the scan gate**: 7 HIGH in Alpine (busybox, libcrypto3, libssl3, all with fixed versions) and 19 HIGH in npm's bundled `tar`. |
-| 47098399724 | dd3a039 | `test` 468/468; scan clean; first publish attempt `denied` by GHCR right after the package was created; a re-run of the failed job published `ghcr.io/mohamedyasser343/eventhub/backend:sha-dd3a039…` = `sha256:7ca4997738e6309c3a274493370bf230d90564d70b00e48bbd4125a008fb5b66`. The denied attempt left 3 untagged versions in the package. |
+| 47098399724 | dd3a039 | `test` 468/468; scan clean; first publish attempt `denied` by GHCR right after the package was created; a re-run of the failed job published `ghcr.io/mohamedyasser343/eventhub/backend:sha-dd3a039…` = `sha256:7ca4997738e6309c3a274493370bf230d90564d70b00e48bbd4125a008fb5b66`. The denied attempt left 1 untagged version (`7b8007fe…`); the 2 other untagged versions are child manifests of the published OCI index (one is the linux/amd64 manifest), not investigated further. |
 | 47100384117 | 1cbb4fb (throwaway branch `feat/lecture-31-ci-negative`, one assertion deliberately inverted) | `test` failed 467/468 on exactly that test; `image` **skipped**, so nothing was built or published. The branch was deleted afterwards. |
 
 A local Trivy scan (`docker run aquasec/trivy@sha256:6c905f…` with `--input image.tar`) was attempted three times and failed each time while downloading the vulnerability DB (network timeout and stream errors). The CI scan is the only scan evidence.
 
-**Local release lab.** Experiments used throwaway images in a loopback `registry:2` (`127.0.0.1:55000`), never published. They were image A (`…@sha256:dc158be2…`, built from 5cf3a1e's tree before the CI fixes) and A2 (the same code with a different revision label, `…@sha256:4008f8ec…`).
+**Local release lab.** Experiments used throwaway images in a loopback `registry:2` (`127.0.0.1:55000`), never published. They were image A (`…@sha256:dc158be2…`, built from the uncommitted working tree before 5cf3a1e, so its revision label reads `0f362f2`, a traceability gap that CI builds don't have) and A2 (the same code with a different revision label, `…@sha256:4008f8ec…`).
 | Experiment | Command / injection | Observed |
 | --- | --- | --- |
 | First staging deploy | `deploy.sh staging deploy <A>` | All 11 migrations applied by the one-off `migrate`; readiness + 6/6 smoke checks passed in 11.4 s. |

@@ -7,7 +7,7 @@ nothing here deploys to paid or public infrastructure. Decision record: [ADR-029
 | Piece | Where | Role |
 | --- | --- | --- |
 | CI | `.github/workflows/ci.yml` | `test` job: typecheck, build, full suite against PostgreSQL / Redis / queue Redis / RustFS service containers. `image` job (after `test`): build once, Trivy scan (fails on fixable HIGH/CRITICAL), CycloneDX SBOM artifact, publish `ghcr.io/mohamedyasser343/eventhub/backend:sha-<commit>` on **push** events only; the job summary prints the digest. |
-| Image | `backend/Dockerfile` | Multi-stage: compile with tsc, runtime has compiled JS + migrations + production deps, non-root, base pinned by digest. Default command = API. |
+| Image | `backend/Dockerfile` | Multi-stage: compile with tsc, runtime has compiled JS + migrations + production deps (no npm/yarn/corepack, `apk upgrade` applied), non-root, base pinned by digest. Default command = API. |
 | Environments | `backend/deploy/compose.yml` | One definition, isolated by Compose project (`eventhub-staging`, `eventhub-prodlike`): own network/subnet, volumes, credentials, API port (staging `127.0.0.1:58180`, prodlike `127.0.0.1:58280`). Backing services are not published on the host. |
 | Release tool | `backend/deploy/deploy.sh` | Digest-only releases, staging-pass + approval gate for prodlike, one release per environment at a time, one-off migration, readiness + smoke gate, automatic restore of the previous digest. |
 | Smoke test | `backend/deploy/smoke.mjs` | live, ready, public list, register → login → `/auth/me`, optional booking. |
@@ -28,7 +28,7 @@ gh auth token | docker login ghcr.io -u <github-user> --password-stdin
 ```
 
 ## Release
-1. Merge or push. CI must be green. Take the **digest** from the `image` job summary, not the tag.
+1. Merge or push. CI must be green. Take the **digest** from the publish step log (`sha-<commit>: digest: sha256:…`) or the GHCR package page, not the tag.
 2. Deploy it to staging:
    ```bash
    deploy/deploy.sh staging deploy ghcr.io/mohamedyasser343/eventhub/backend@sha256:<digest>
@@ -55,7 +55,7 @@ gh auth token | docker login ghcr.io -u <github-user> --password-stdin
 | `cannot pull ... registry unavailable?` | Nothing changed. Retry later or deploy a digest already present on the host. |
 | Process exits | `restart: unless-stopped` restarts it. A container stopped by `docker stop`/`docker kill` stays stopped (that counts as a manual stop). Compose never restarts or unroutes a container that is merely *unhealthy*. |
 | Duplicate payment notifications | The PostgreSQL inbox deduplicates by event id; the payment row lock makes a second distinct `succeeded` event a no-op. Check `webhook_inbox.outcome`. |
-| Credential exposure | Rotate: regenerate the env file values, then recreate the containers. The PostgreSQL password needs `ALTER ROLE` because the data volume keeps the old one. The webhook secret supports a `_PREVIOUS` value for overlap. |
+| Credential exposure | Rotate: regenerate the env file values, then recreate the containers. The PostgreSQL password needs `ALTER ROLE` because the data volume keeps the old one. The app supports `MOCKPAY_WEBHOOK_SECRET_PREVIOUS` for overlap, but `deploy/compose.yml` does not pass it yet: add it to the `api` environment before a rotation. |
 | Disk full | PostgreSQL and the queue Redis stop accepting writes, so readiness fails. Free space with `docker image prune` limited to this project's old images; never run a global `prune -a` or `volume prune` on a shared host. |
 
 ## Required checks on main (owner action, not applied)
