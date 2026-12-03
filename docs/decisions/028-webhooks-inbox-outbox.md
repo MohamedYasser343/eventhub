@@ -1,6 +1,6 @@
 # ADR-028: Webhooks through a PostgreSQL inbox and transactional outbox
 
-Status: Proposed (awaiting owner review)
+Status: Accepted (owner approved 2026-12-03)
 Date: 2026-12-03
 Related lecture: [30 — Webhooks](../lectures/30-webhooks.md)
 
