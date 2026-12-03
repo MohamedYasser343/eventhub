@@ -4,7 +4,7 @@
 - EventHub lecture number: 30 (the course labels this video 29, duplicating the previous lecture's number; owner explicitly requested local number 30).
 - Date: 2026-11-30.
 - Learning status: Complete — explicit owner upload request.
-- Implementation status: Awaiting learner review (coding agent evidence appended 2026-12-03; not complete until owner confirmation).
+- Implementation status: Complete — owner confirmed 2026-12-03 (coding agent evidence below; PR #29).
 - Source limitation: The learning session used the published video description and chapter outline, not the full transcript or recording. The explanations, examples, diagrams and assignment below are supplementary engineering material discussed during the session, not verbatim lecture content.
 
 ## Learning objectives
@@ -222,7 +222,7 @@ No implementation, tests or benchmarks were performed or verified by the mentor 
 
 ## Implementation evidence (coding agent, 2026-12-03)
 
-Status: **awaiting learner review** (not complete until the owner confirms). Environment: Linux, Node v24.22.1, branch `feat/lecture-30-webhooks`, local PostgreSQL 17 and Redis containers from the existing compose setup. Decision: [ADR-028](../decisions/028-webhooks-inbox-outbox.md) (proposed).
+Status: **complete — owner confirmed 2026-12-03** (PR #29). The learner's answer to the open cross-instance/Redis question is still not recorded. Environment: Linux, Node v24.22.1, branch `feat/lecture-30-webhooks`, local PostgreSQL 17 and Redis containers from the existing compose setup. Decision: [ADR-028](../decisions/028-webhooks-inbox-outbox.md) (proposed).
 
 **Domain increment (isolated, no booking semantics changed).** Bookings had no payment state and events have no price. Migration `011_webhooks.sql` adds `payment_intents`, a mock-only table with one row per booking (`UNIQUE booking_id`) holding the authoritative amount and currency, with states `pending → paid → refunded`. Rows are created by trusted code only; there is no checkout route. Payment events never touch inventory, so "cannot oversell" holds by construction. This was not demonstrated as a separate race. The migration also adds `webhook_inbox`, `webhook_subscriptions`, `outbox_events`, `webhook_deliveries` and `webhook_attempts`.
 
