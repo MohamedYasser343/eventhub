@@ -1,0 +1,111 @@
+# Lecture 31: verification + artifact pipeline for the backend.
+#   test   - typecheck + the full test suite against real PostgreSQL / Redis / queue Redis / RustFS service containers
+#   image  - build the runtime image ONCE, scan it (Trivy), and publish it to GHCR (push events only)
+# Supply chain: every third-party action / image is pinned to a commit SHA or digest (tags are mutable), the default
+# token is read-only, and only the image job gets packages:write. Pull requests build and scan but never publish
+# (fork PRs get a read-only token regardless). Publishing happens on pushes to this repository's branches
+# (pushing requires write access); deploying the resulting digest is a separate, local, approval-gated step
+# (backend/deploy/deploy.sh). Required checks on main are configured in repository settings (see docs/runbooks/deploy.md).
+name: ci
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # 0.77.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    # Synthetic CI-only credentials for throwaway service containers; not secrets.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: eventhub
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: eventhub_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U eventhub -d eventhub_test" --health-interval 3s --health-timeout 2s --health-retries 20
+      cache:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+      queue:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+      s3:
+        image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+        env:
+          RUSTFS_ACCESS_KEY: ci-access-key
+          RUSTFS_SECRET_KEY: ci-only-secret-key-0123456789
+        ports: ["9000:9000"]
+    env:
+      TEST_DATABASE_URL: postgres://eventhub:ci-only-password@127.0.0.1:5432/eventhub_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379
+      TEST_QUEUE_REDIS_URL: redis://127.0.0.1:6380
+      TEST_S3_ENDPOINT: http://127.0.0.1:9000
+      TEST_S3_ACCESS_KEY: ci-access-key
+      TEST_S3_SECRET_KEY: ci-only-secret-key-0123456789
+      TEST_S3_BUCKET: eventhub-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run build # the same compile step the image uses
+      - run: npm test
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # used only by the publish step, and only on push events
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (once)
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/backend
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build --build-arg REVISION="$GITHUB_SHA" -t "$IMAGE:sha-$GITHUB_SHA" backend
+      - name: Scan (Trivy, HIGH/CRITICAL with a fix available fails the job)
+        run: |
+          docker save "$IMAGE:sha-$GITHUB_SHA" -o image.tar
+          docker run --rm -v "$PWD:/work" "$TRIVY_IMAGE" image --input /work/image.tar --timeout 15m \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format table
+      - name: SBOM (CycloneDX)
+        run: docker run --rm -v "$PWD:/work" "$TRIVY_IMAGE" image --input /work/image.tar --format cyclonedx --output /work/sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+      - name: Publish to GHCR and record the digest
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          DIGEST=$(docker image inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          echo "Published \`$DIGEST\` (from $GITHUB_SHA). Deploy this digest, not the tag." >> "$GITHUB_STEP_SUMMARY"
+          docker logout ghcr.io

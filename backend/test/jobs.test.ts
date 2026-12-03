@@ -50,10 +50,12 @@ async function until<T>(fn: () => Promise<T | undefined | false>, ms = 8_000): P
     await new Promise((r) => setTimeout(r, 25));
   }
 }
+// State FIRST, then the job snapshot: reading the snapshot first could pair a "failed" state with a snapshot taken
+// before the failure was recorded (failedReason undefined) - a race the lecture 31 CI run exposed.
 const jobState = (queue: Queue, id: string) => async () => {
-  const j = await queue.getJob(`notif-${id}`);
-  const s = j ? await j.getState() : undefined;
-  return s === "completed" || s === "failed" ? { state: s, job: j! } : undefined;
+  const s = await queue.getJobState(`notif-${id}`);
+  if (s !== "completed" && s !== "failed") return undefined;
+  return { state: s, job: (await queue.getJob(`notif-${id}`))! };
 };
 
 before(async () => {

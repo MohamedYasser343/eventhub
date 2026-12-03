@@ -85,7 +85,10 @@ export class InboxProcessor {
               `SELECT provider, event_id, event_type, payload, attempts FROM webhook_inbox
                 WHERE status = 'pending' AND next_attempt_at <= $1
                 ORDER BY received_at, event_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
-              [new Date(this.now())],
+              // +1 ms: the receiver stores next_attempt_at = DEFAULT now() (microseconds) while this clock has
+              // millisecond resolution, so a row received earlier in the SAME millisecond would look "not yet due"
+              // (lecture 31: first CI run exposed it). Due = scheduled before the end of the current millisecond.
+              [new Date(this.now() + 1)],
             );
         const row = r.rows[0];
         if (!row) return null;

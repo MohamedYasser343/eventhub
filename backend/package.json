@@ -36,7 +36,9 @@
     "api:test": "tsx --env-file-if-exists=.env --import ./test/setup.ts --test test/contract.test.ts",
     "api:docs": "tsx tools/serve-api-docs.ts",
     "api:mock": "prism mock -p 4010 ../docs/api/openapi.yaml",
-    "api:check": "npm run api:lint && npm run api:compat && npm run typecheck"
+    "api:check": "npm run api:lint && npm run api:compat && npm run typecheck",
+    "build": "tsc -p tsconfig.build.json",
+    "deploy:smoke": "node deploy/smoke.mjs"
   },
   "devDependencies": {
     "@redocly/cli": "2.85.0",

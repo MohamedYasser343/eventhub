@@ -105,7 +105,7 @@ test("unauthenticated or tampered callbacks are 401 and leave no trace", async (
     ["altered raw bytes", provider.send(url(), Buffer.from(raw.toString().replace(":", ": ")), { signature: provider.sign(raw, now) }), "INVALID_SIGNATURE"],
     ["timestamp swapped", provider.send(url(), raw, { signature: provider.sign(raw, now - 1000).replace(/t=\d+/, `t=${now}`) }), "INVALID_SIGNATURE"],
     ["expired", provider.send(url(), raw, { timestampSec: now - 301 }), "STALE_SIGNATURE"],
-    ["future skew", provider.send(url(), raw, { timestampSec: now + 301 }), "STALE_SIGNATURE"],
+    ["future skew", provider.send(url(), raw, { timestampSec: now + 305 }), "STALE_SIGNATURE"], // margin: the server clock may tick into the next second
   ];
   for (const [name, pending, code] of cases) {
     const r = await pending;
@@ -514,4 +514,15 @@ test("config: secret length, rotation pairing and the fixture flag are validated
   assert.equal(parseWebhookConfig({ ...base, WEBHOOK_ALLOW_LOOPBACK_HTTP: "1" }).allowLoopbackHttp, true);
   assert.throws(() => parseWebhookConfig({ ...base, APP_ENV: "production", WEBHOOK_ALLOW_LOOPBACK_HTTP: "1" }), /must be 0 when APP_ENV=production/);
   assert.throws(() => parseWebhookConfig({ ...base, WEBHOOK_TOLERANCE_SECONDS: "5" }), ConfigError);
+});
+
+test("a row received earlier in the same millisecond is due (microsecond column vs millisecond clock)", async () => {
+  // DEFAULT now() stores microseconds; the processor's clock has millisecond resolution (lecture 31 CI finding).
+  await pool.query(
+    `INSERT INTO webhook_inbox (provider, event_id, event_type, payload, next_attempt_at)
+     VALUES ('mockpay', 'evt_same_ms', 'account.updated', '{}', '2026-01-01T00:00:00.000500Z')`,
+  );
+  const claimed = await new InboxProcessor(pool, { now: () => Date.parse("2026-01-01T00:00:00.000Z") }).processOne();
+  assert.equal(claimed, true);
+  assert.equal((await inboxRow("evt_same_ms"))?.status, "processed");
 });

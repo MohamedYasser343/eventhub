@@ -4,7 +4,7 @@
 - Playlist position: 31 (course video title numbered 30; position 30 is Webhooks). The owner corrected the initial session numbering; a secondary course index corroborates the distinction.
 - Date: 2026-11-30
 - Learning status: Complete (explicit GitHub upload request).
-- Implementation status: Not started.
+- Implementation status: Awaiting learner review (2026-12-03; see implementation evidence below).
 - Source availability: The teaching session used the published outline and independent engineering explanations; the full recording/transcript was not independently reviewed. The title and video ID were rechecked for documentation. The material below is a learning-session synthesis, not a verbatim transcript.
 
 ## Learning objectives
@@ -154,3 +154,69 @@ No implementation or tests were executed in this documentation session.
 - [ ] Acceptance criteria demonstrated.
 - [ ] Negative cases and regression checks.
 - [ ] Implementation progress updated and learner confirmed.
+
+## Implementation evidence (coding agent, 2026-12-03)
+
+Status: **awaiting learner review** (not confirmed by the owner). Environment: Linux, Docker 29.10.0, Compose v5.8.0, Node v24.22.1 on the host and v24.23.0 in the image. Branch `feat/lecture-31-devops`. Decision: [ADR-029](../decisions/029-delivery-pipeline-and-release-gates.md) (proposed). Operating procedure: [deploy runbook](../runbooks/deploy.md). Owner choices made on 2026-12-03: publish to GHCR from CI; document branch protection rather than apply it; pulling `aquasec/trivy` and `registry:2` was approved.
+
+**What changed**
+- `backend/Dockerfile`: multi-stage. A tsc build stage (`tsconfig.build.json`, `rewriteRelativeImportExtensions`); the runtime has only compiled `dist/`, migrations and production dependencies. npm, yarn and corepack are removed. `apk upgrade` is applied, the base is pinned by digest, it runs as non-root `node`, and it carries an OCI revision label. The default command is the API; the other roles are explicit commands.
+- `.github/workflows/ci.yml`:
+  - `test`: typecheck, build, then the full suite against PostgreSQL 17, two Redis instances and RustFS service containers.
+  - `image` (needs `test`): one build, a Trivy scan (fails on fixable HIGH/CRITICAL), a CycloneDX SBOM, and a GHCR publish on push events only.
+  - Hardening: actions pinned by SHA; Trivy pinned by digest; read-only default token. `api-contract.yml` actions were re-pinned to SHAs too (unverified: that workflow runs only on pull requests and has not run since).
+- `backend/deploy/`:
+  - `compose.yml`: isolated `eventhub-staging` and `eventhub-prodlike` projects.
+  - `deploy.sh`: init-env, deploy, rollback and status; digest-only, with staging-pass and approval gates, a per-environment lock, a one-off migration, readiness and smoke gates, and automatic restore.
+  - `smoke.mjs`: post-deploy checks.
+  - Secrets and state are git-ignored.
+- Bugs exposed by CI, each fixed and tested:
+  - The webhook inbox compared a microsecond `DEFAULT now()` with a millisecond JS clock, so a just-received row was "not yet due". A local probe reproduced this in 1820 of 2000 iterations. A new deterministic test fails without the fix.
+  - The jobs test helper read the job snapshot before its state (a race).
+  - A later docs-only run (47102568735) failed the webhook `future skew` case: `now + 301` s became 300 s when the server clock ticked into the next second. The test margin is now 305 s (test-only).
+
+**CI runs on GitHub** (repository `MohamedYasser343/eventhub`, branch `feat/lecture-31-devops`)
+| Run | Commit | Result |
+| --- | --- | --- |
+| 47096067885 | 5cf3a1e | `test` failed: 465/467 (`jobs.test.ts` timeout test, `webhooks.test.ts` refund-overtake test); `image` skipped, nothing published. This was the first time the full suite ran in CI. |
+| 47096918560 | cc1edca | `test` passed 468/468. `image` was **blocked by the scan gate**: 7 HIGH in Alpine (busybox, libcrypto3, libssl3, all with fixed versions) and 19 HIGH in npm's bundled `tar`. |
+| 47098399724 | dd3a039 | `test` 468/468; scan clean; first publish attempt `denied` by GHCR right after the package was created; a re-run of the failed job published `ghcr.io/mohamedyasser343/eventhub/backend:sha-dd3a039…` = `sha256:7ca4997738e6309c3a274493370bf230d90564d70b00e48bbd4125a008fb5b66`. The denied attempt left 1 untagged version (`7b8007fe…`); the 2 other untagged versions are child manifests of the published OCI index (one is the linux/amd64 manifest), not investigated further. |
+| 47100384117 | 1cbb4fb (throwaway branch `feat/lecture-31-ci-negative`, one assertion deliberately inverted) | `test` failed 467/468 on exactly that test; `image` **skipped**, so nothing was built or published. The branch was deleted afterwards. |
+
+A local Trivy scan (`docker run aquasec/trivy@sha256:6c905f…` with `--input image.tar`) was attempted three times and failed each time while downloading the vulnerability DB (network timeout and stream errors). The CI scan is the only scan evidence.
+
+**Local release lab.** Experiments used throwaway images in a loopback `registry:2` (`127.0.0.1:55000`), never published. They were image A (`…@sha256:dc158be2…`, built from the uncommitted working tree before 5cf3a1e, so its revision label reads `0f362f2`, a traceability gap that CI builds don't have) and A2 (the same code with a different revision label, `…@sha256:4008f8ec…`).
+| Experiment | Command / injection | Observed |
+| --- | --- | --- |
+| First staging deploy | `deploy.sh staging deploy <A>` | All 11 migrations applied by the one-off `migrate`; readiness + 6/6 smoke checks passed in 11.4 s. |
+| No-oversell regression | event with 3 seats, `smoke.mjs <url> <id>` ×4 | 3 bookings 201 (`seatsLeft` 2, 1, 0), 4th 409 `SOLD_OUT`; DB: seats 0, sum(quantity) 3. |
+| Unhealthy version | image with readiness forced to 503 | `container eventhub-staging-api-1 is unhealthy` after `--wait-timeout 30`; previous digest restored, smoke 6/6, exit 1. |
+| Health-check false positive | image where login answers 500, health fine | Readiness passed; smoke `FAIL login (status 500)`; previous digest restored, exit 1. |
+| Migration failure | image with an invalid `012_lab_broken.sql` | `ABORT: migration failed; app containers untouched`. The API container ID and start time were unchanged, `012` was not recorded, and the `broken_col` column does not exist (transaction rolled back). |
+| Promotion gates | prodlike with a tag / a digest that failed staging / a staged digest with no `APPROVE` / approved | Refused (exit 2) / `REJECTED … not passed in staging` / `REJECTED … approval missing` / deployed, smoke passed. |
+| Process exit → restart policy | `docker exec … kill -TERM 1` (graceful exit, code 0) | All 8 shutdown steps logged (1509 ms incl. 1500 ms drain delay); RestartCount 0→1; ready again 2.3 s after the signal. Killing the host PID from the user shell was not permitted (rootful Docker), so no SIGKILL crash was measured. |
+| Manual stop is not restarted | `docker kill eventhub-staging-api-1` | Exited 137 and stayed stopped (`unless-stopped` treats it as a manual stop). |
+| Replace API container | deploy A→A2, then `rollback` to A, probing `GET /api/v1/events/4` every 100 ms | Both succeeded. Single replica, so the outage is visible: deploy 89×200, 12×503, 10×connection error (2.6 s non-200 window); rollback 65×200, 13×503, 9×error (2.5 s). |
+| Data survives replacement | event 4: a cover PUT and a 2-seat booking, checked after every replacement and after the GHCR deploy | Bookings 1/2 and seats_left 3 unchanged; the cover SHA-256 prefix `b38b93d99022b4a5` matched the uploaded bytes every time. |
+| Overlapping releases | two `deploy` calls 0.5 s apart | Second: `another release is in progress for staging`, exit 1; first completed (exit 0). |
+| Registry outage | digest not present locally, registry stopped | `ABORT: cannot pull … (registry unavailable?); nothing changed`; current digest unchanged. |
+| Duplicate payment effect | signed `payment.succeeded` sent twice with the same id, then once with a new id for the same payment | Responses `duplicate:false`, `duplicate:true`, `duplicate:false`; inbox outcomes `applied` and `no-op`; payment `paid` once. Mock provider only. |
+| Worker SIGTERM | `docker stop` jobs and webhooks workers (idle) | Both exit 0 in about 0.15 s with logged shutdown steps. A SIGTERM during an active job was not repeated here; lecture 19 tests cover it. |
+| GHCR promotion | `deploy.sh staging deploy ghcr.io/…@sha256:7ca49977…`, then `APPROVE=… deploy.sh prodlike deploy …` | Both passed readiness + smoke. `docker inspect` shows the same digest in both environments, revision label `dd3a039…`. Staging data still intact. |
+| Lecture 22 regression | `docker compose --profile replicas build api1` (scale/), run on port 8091 | `/health/ready` → `{"status":"ready","checks":{"database":"up"}}`. |
+
+**Regression checks (local):** `npm test` 467/467 before the CI fixes; after the fixes, webhooks + jobs files 43/43 three times in a row, plus the new test (27/27 in the webhooks file). The full suite passed 468/468 in CI runs 47096918560 and 47098399724. `npm run typecheck`, `npm run build` and `npm run api:check` are clean.
+
+**Acceptance criteria**
+- [x] CI verifies pushes and PRs. A deliberately failing test fails CI (see the negative run). Required checks are **not configured**: by the owner's choice, the exact command is documented in the runbook.
+- [x] Reproducible, versioned image, scanned in CI with recorded results; explicit runtime commands for API, workers, migrate and storage-init.
+- [x] Staging and prod-like ran the same GHCR digest (no rebuild).
+- [x] Secrets live only in generated git-ignored env files (mode 600). The image has no `.env` (`.dockerignore`), and CI uses synthetic throwaway values.
+- [x] Migrations run in a one-off step; a failure aborts before the app is replaced (demonstrated). The compatibility rule is documented (forward-only, expand/contract).
+- [x] Liveness, readiness, graceful shutdown and the smoke test are exercised.
+- [x] Approval and health-gated automatic abort/restore are demonstrated locally; no real production exists or was changed.
+- [x] The previous digest is restored (automatic and explicit `rollback`); data survives container replacement.
+- [x] No-oversell, auth and worker regressions pass (suite + lab).
+- [x] The runbook documents commands, observations, limitations and recovery.
+
+**Limitations.** One host and one API replica: about 2.5 s of errors on every replacement, and no host high availability. Compose health status gates releases but does not move traffic. The approval is a typed digest, not an identity-backed approval. The local Trivy scan was not completed. Publishing from `feat/**` pushes sends unmerged candidates to a public GHCR package; the package was created public because the repository is public. Kubernetes, GitOps, Terraform, blue-green and canary remain deferred.

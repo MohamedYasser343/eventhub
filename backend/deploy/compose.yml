@@ -1,0 +1,118 @@
+# Lecture 31: one Compose definition, deployed as isolated environments by PROJECT NAME:
+#   docker compose -p eventhub-staging  --env-file deploy/env/staging.env  -f deploy/compose.yml ...
+#   docker compose -p eventhub-prodlike --env-file deploy/env/prodlike.env -f deploy/compose.yml ...
+# Each project gets its own network, containers and volumes (eventhub-staging_pgdata, ...), its own
+# credentials and its own loopback API port. Use deploy/deploy.sh rather than calling this directly.
+# EVENTHUB_IMAGE must be an immutable digest reference (repo@sha256:...): the same tested artifact is
+# promoted from staging to prod-like, never rebuilt per environment. No container_name: two stacks coexist.
+# Learning lab on ONE host: still a single point of failure (host, disk, Docker daemon).
+
+x-app: &app
+  image: ${EVENTHUB_IMAGE:?set EVENTHUB_IMAGE to an image digest reference}
+  environment: &appenv
+    APP_ENV: production
+    DATABASE_URL: postgres://eventhub:${PG_PASSWORD:?}@postgres:5432/eventhub
+    DB_POOL_MAX: "10"
+    REDIS_URL: redis://cache:6379
+    QUEUE_REDIS_URL: redis://queue:6379
+    S3_ENDPOINT: http://object-storage:9000
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+    S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    S3_BUCKET: eventhub
+    MOCKPAY_WEBHOOK_SECRET: ${MOCKPAY_WEBHOOK_SECRET:?}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    LOG_REQUESTS: "0"
+    SEED_DEMO_USERS: "0"
+    SHUTDOWN_TIMEOUT_MS: "10000"
+  depends_on:
+    postgres: { condition: service_healthy }
+  # Lecture 19: grace period > SHUTDOWN_TIMEOUT_MS, so the app's own deadline fires before SIGKILL.
+  stop_grace_period: 15s
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *appenv
+      SHUTDOWN_DRAIN_DELAY_MS: "1500"
+    ports:
+      - "127.0.0.1:${API_PORT:?}:8080"
+    # Restarts a process that EXITS. Compose does not restart or unroute a container that is merely "unhealthy";
+    # the health status is what deploy.sh gates on (`up --wait`).
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 10s
+
+  jobs-worker:
+    <<: *app
+    command: ["node", "dist/jobs/worker-main.js"]
+    restart: unless-stopped
+
+  webhooks-worker:
+    <<: *app
+    command: ["node", "dist/modules/webhooks/worker-main.js"]
+    restart: unless-stopped
+
+  # One-off operational steps (profile "ops"): never started by a plain `up`; deploy.sh runs them with `run --rm`.
+  migrate:
+    <<: *app
+    profiles: ["ops"]
+    command: ["node", "dist/db/migrate.js"]
+    restart: "no"
+  storage-init:
+    <<: *app
+    profiles: ["ops"]
+    command: ["node", "dist/storage/init-main.js"]
+    restart: "no"
+    depends_on:
+      object-storage: { condition: service_started }
+
+  # ---- backing services: not published on the host; reachable only on the project network ----
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: eventhub
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?}
+      POSTGRES_DB: eventhub
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "eventhub", "-d", "eventhub"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  # Disposable cache (lecture 13): no persistence, LRU eviction. Losing it is a performance event, not data loss.
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+  # Durable queue (lecture 14): AOF + noeviction, own volume.
+  queue:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes: [queuedata:/data]
+    restart: unless-stopped
+  object-storage:
+    image: rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?}
+    volumes: [s3data:/data]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  queuedata:
+  s3data:
+
+# An explicit per-environment subnet: this host's Docker default address pools are exhausted by other projects,
+# and a fixed subnet also keeps the two environments visibly separate.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NET_SUBNET:?}
