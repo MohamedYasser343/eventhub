@@ -5,3 +5,5 @@ test
 experiments
 scale
 *.log
+deploy
+dist

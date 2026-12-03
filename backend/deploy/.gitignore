@@ -1,0 +1,3 @@
+# Generated secrets and per-host release state: never committed.
+env/
+state/
