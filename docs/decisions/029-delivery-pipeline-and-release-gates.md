@@ -1,6 +1,6 @@
 # ADR-029: Delivery pipeline, immutable image promotion and health-gated local releases
 
-Status: Proposed (awaiting owner review)
+Status: Accepted (owner approved 2026-12-03)
 Date: 2026-12-03
 Related lecture: [31 — DevOps for backend engineers](../lectures/31-devops.md)
 
