@@ -4,7 +4,7 @@
 - Playlist position: 21 (course label 21.1; Part 2 is a separate subsequent learning milestone).
 - Learning session: 2026-11-25; documentation authorized 2026-11-26.
 - Learning status: Complete (explicit GitHub upload request).
-- Implementation status: Awaiting learner review (evidence appended below; owner confirmation pending).
+- Implementation status: Complete (owner confirmed 2026-12-03).
 - Source availability: the learning session identified the video and used chapter headings and available transcript excerpts; the full original transcript/recording was not accessible or independently reviewed. The explanations, diagrams, numerical examples and assignment below are supplementary teaching material, not a verbatim transcript or claim of exact coverage.
 
 ## Learning objectives
