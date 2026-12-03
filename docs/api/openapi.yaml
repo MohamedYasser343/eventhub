@@ -6,7 +6,8 @@ info:
   description: |
     Describes the API AS IT BEHAVES today (lecture 29, ADR-027); it does not prescribe changes.
 
-    Scope: `/health*` and the versioned `/api/v1` events, accounts, tickets and booking operations.
+    Scope: `/health*` and the versioned `/api/v1` events, accounts, tickets and booking operations, plus
+    the signed mock-payment webhook receiver (lecture 30, ADR-028).
     Deliberately NOT described: the legacy unversioned event routes, `/internal/metrics`, OPTIONS/HEAD,
     405 `Allow` answers, the `POST /bookings` 501 stub, covers/uploads/assets (binary and presigned
     flows) and the `/events/{id}/stream` SSE feed (streaming semantics are not expressible here).

@@ -443,6 +443,8 @@ test("production policy rejects unsafe destinations at the URL level", () => {
   assert.equal(isBlockedAddress("10.1.2.3", FIXTURE), true);
   assert.equal(isBlockedAddress("169.254.169.254", FIXTURE), true);
   assert.equal(isBlockedAddress("::ffff:192.168.0.1", FIXTURE), true);
+  assert.equal(isBlockedAddress("::7f00:1", PRODUCTION_POLICY), true, "deprecated IPv4-compatible IPv6 (::/96)");
+  assert.equal(isBlockedAddress("2606:4700::1111", PRODUCTION_POLICY), false, "a public IPv6 address is allowed");
 });
 
 test("the address actually dialed is checked: DNS answers pointing inside are refused (rebinding included)", async () => {

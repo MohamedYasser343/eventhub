@@ -304,7 +304,7 @@ Unknown types and unknown or mismatched references are accepted, then ignored or
 - Redaction: captured logs contain `webhook.accepted`, `webhook.rejected` and `webhook.delivery`, but none of the subscription secret, the receiver secret, the URL path or query, or the payment id.
 - Config: short secret, previous-without-current, an out-of-range tolerance, and the fixture flag with `APP_ENV=production` are all rejected.
 
-**Mutation checks (temporary, reverted; `git status` clean of them afterwards).** Removing the outbox insert broke 7 outbox tests. Removing the payment state guard broke 3 tests (distinct-ids invariant and both ordering tests). Removing timestamp freshness broke the 401 test.
+**Mutation checks (temporary; each file was restored from a backup copy).** Removing the outbox insert: 9 of 26 webhook tests failed. This was re-measured after the commit without output truncation; a first run whose output was cut off was not counted. Removing the payment state guard: 3 failed (distinct-ids invariant and both ordering tests). Removing timestamp freshness: 1 failed (the 401 test). Evidence of the restore: the later full run passed 467/467, including every test a mutation broke, and after the committed re-measurement `git diff` was empty.
 
 **Multi-process lab** (`npm run experiment:webhooks`, test database). Two real `src/server.ts` processes plus one `webhooks:worker` process. Observed output:
 - Same event ×10 alternating between the processes: all 200, created 1, duplicates 9. Distinct event for the same payment: 200. Forged signature: 401. Stale (−600 s): 401.
@@ -314,10 +314,18 @@ Unknown types and unknown or mismatched references are accepted, then ignored or
 - 9 worker log lines, 0 containing a secret or the subscriber path.
 - A first lab run timed out because the children loaded `test/setup.ts`, which removes `WEBHOOK_ALLOW_LOOPBACK_HTTP`. The worker then correctly refused the loopback subscriber as `destination-blocked`. The lab now passes the already-prepared environment to its children.
 
+**Follow-up commit (same day).** These changes came after the 467/467 full run:
+- Blocked `::/96` (IPv4-compatible IPv6), with assertions for `::7f00:1` (blocked) and a public IPv6 address (allowed).
+- Added the webhook receiver to the OpenAPI scope text.
+- Corrected the mutation counts above.
+
+Verified with `test/webhooks.test.ts` 26/26, `test/contract.test.ts` 9/9 (run one at a time), `npm run typecheck` clean and `api:check` clean. The full suite was not re-run after this follow-up.
+
 **Limitations and deferred.**
 - The "two instances" in the unit tests are two pools and listeners in one OS process; real separate processes are only in the lab.
 - No real provider, public subscription API, redrive endpoint, or event-log replay.
 - Subscription secrets are plain text in PostgreSQL (learning simplification, see ADR-028).
 - The SSRF defense is application-level only (no network egress rules).
 - No load or latency measurements were taken.
+- No retention: nothing prunes `webhook_inbox`, `outbox_events`, `webhook_deliveries` or `webhook_attempts` yet. The production notes call for a retention policy (deferred).
 - The learner's open question (instance A commits then crashes; how does B know, and is Redis enough?) is answered by the code (PostgreSQL inbox primary key plus a transactional effect) but still needs the learner's own answer.
