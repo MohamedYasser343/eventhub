@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { conforms, spec } from "./contract-lib.ts";
 import { userToken, useServer } from "./helpers.ts";
+import { MockPayProvider } from "../src/modules/webhooks/mock-provider.ts";
 
 // Lecture 29 contract tests. They ask ONE question: does what the real server sends match the
 // OpenAPI description (status documented, media type, declared headers, body schema)? Business
@@ -124,4 +125,17 @@ test("the checker rejects what the contract forbids (self-test)", async () => {
   await assert.rejects(conforms(bad({ id: 1, username: "a", role: "admin", passwordHash: "x" }), get), /schema/); // leaked field
   await assert.rejects(conforms(bad({ id: 1, username: "a", role: "admin" }, 200, "text/html"), get), /media type/);
   await assert.rejects(conforms(bad({}, 418), { ...get, status: 418 }), /does not document status 418/);
+});
+
+test("webhooks: mock payment receiver accepted, duplicate and rejected outcomes", async () => {
+  const mp = new MockPayProvider(process.env["MOCKPAY_WEBHOOK_SECRET"]!);
+  const op = { method: "post", path: "/api/v1/webhooks/mockpay" } as const;
+  const target = `${srv.base}/api/v1/webhooks/mockpay`;
+  const body = JSON.stringify({ id: `evt_contract_${process.pid}`, type: "noise.contract", data: {} });
+  await conforms(await mp.send(target, body), { ...op, status: 200 });
+  await conforms(await mp.send(target, body), { ...op, status: 200 });
+  await conforms(await mp.send(target, body, { signature: null }), { ...op, status: 401 });
+  await conforms(await mp.send(target, "{nope"), { ...op, status: 400 });
+  await conforms(await mp.send(target, JSON.stringify({ id: "bad", type: "x.y" })), { ...op, status: 422 });
+  await conforms(await fetch(target, { method: "POST", headers: { "Content-Type": "text/plain" }, body: "{}" }), { ...op, status: 415 });
 });

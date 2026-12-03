@@ -289,6 +289,41 @@ export function parseWorkerConfig(env: Env): WorkerConfig {
   return r.done(cfg);
 }
 
+// ---------- webhooks (lecture 30; MOCK payment provider only) ----------
+export interface WebhookConfig {
+  /** Current receiver secret first, then the previous one during a rotation window. Empty = receiver answers 503. */
+  mockPaySecrets: string[];
+  /** Accepted clock difference, both directions, between the signed timestamp and now. */
+  toleranceSec: number;
+  /** FIXTURE ONLY: allow http:// and loopback subscriber URLs (local mock subscribers). Refused in production. */
+  allowLoopbackHttp: boolean;
+  pollMs: number;
+  deliveryTimeoutMs: number;
+  maxAttempts: number;
+  logLevel: LogLevel;
+  shutdownTimeoutMs: number;
+}
+const isWebhookSecret = (v: string) => v.length >= 32 && v.length <= 128 && /^[\x21-\x7e]+$/.test(v);
+export function parseWebhookConfig(env: Env): WebhookConfig {
+  const r = new Reader(env);
+  const appEnv = r.oneOf("APP_ENV", APP_ENVS, "development");
+  const current = r.optionalString("MOCKPAY_WEBHOOK_SECRET", isWebhookSecret, "must be 32-128 printable characters");
+  const previous = r.optionalString("MOCKPAY_WEBHOOK_SECRET_PREVIOUS", isWebhookSecret, "must be 32-128 printable characters");
+  if (previous !== undefined && current === undefined) r.problems.push("MOCKPAY_WEBHOOK_SECRET_PREVIOUS requires MOCKPAY_WEBHOOK_SECRET");
+  const allowLoopbackHttp = r.flag01("WEBHOOK_ALLOW_LOOPBACK_HTTP");
+  if (appEnv === "production" && allowLoopbackHttp) r.problems.push("WEBHOOK_ALLOW_LOOPBACK_HTTP must be 0 when APP_ENV=production");
+  return r.done({
+    mockPaySecrets: [current, previous].filter((s): s is string => s !== undefined),
+    toleranceSec: r.int("WEBHOOK_TOLERANCE_SECONDS", 300, 30, 900),
+    allowLoopbackHttp,
+    pollMs: r.int("WEBHOOK_POLL_MS", 1_000, 50, 60_000),
+    deliveryTimeoutMs: r.int("WEBHOOK_DELIVERY_TIMEOUT_MS", 5_000, 100, 30_000),
+    maxAttempts: r.int("WEBHOOK_MAX_ATTEMPTS", 6, 1, 20),
+    logLevel: r.oneOf("LOG_LEVEL", LOG_LEVELS, "info"),
+    shutdownTimeoutMs: readShutdownTimeout(r),
+  });
+}
+
 // Entry-point helper: on invalid configuration print the key-level problems (no values) and exit 1
 // BEFORE anything listens or consumes jobs. Library code uses the parse* functions and gets a throw.
 export function loadConfig<T>(parse: (env: Env) => T, env: Env = process.env): T {

@@ -26,6 +26,8 @@ tags:
     description: Atomic seat booking
   - name: Tickets
     description: Synthetic tickets
+  - name: Webhooks
+    description: Signed callbacks from the local MOCK payment provider (lecture 30)
 paths:
   /health:
     get:
@@ -417,6 +419,44 @@ paths:
               schema: { $ref: '#/components/schemas/OwnedTicket' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/webhooks/mockpay:
+    post:
+      tags: [Webhooks]
+      operationId: receiveMockPayWebhook
+      summary: Receive a signed mock payment event (stored durably, then acknowledged)
+      description: |
+        Server-to-server callback from the local MOCK provider (synthetic schema, not a real provider's).
+        Authenticated by `X-MockPay-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256("<t>." + raw body)>`,
+        not by a session. The signature is verified over the raw bytes BEFORE the body is parsed; the
+        signed timestamp must be within the configured tolerance (default 300 s, both directions).
+        200 is sent only after the event is committed to the inbox; a redelivered event id answers 200
+        with `duplicate: true`. Processing is asynchronous (webhooks worker). Unknown event types and
+        unknown/mismatched payment references are accepted and later ignored/quarantined.
+      security: []
+      parameters:
+        - name: X-MockPay-Signature
+          in: header
+          required: true
+          schema: { type: string, maxLength: 600 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MockPayEvent' }
+      responses:
+        '200':
+          description: Durably accepted (or already accepted)
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookAccepted' }
+        '400': { $ref: '#/components/responses/WebhookError' }
+        '401': { $ref: '#/components/responses/WebhookError' }
+        '413': { $ref: '#/components/responses/WebhookError' }
+        '415': { $ref: '#/components/responses/WebhookError' }
+        '422': { $ref: '#/components/responses/WebhookError' }
+        '503': { $ref: '#/components/responses/WebhookError' }
 components:
   securitySchemes:
     bearerAuth:
@@ -447,6 +487,13 @@ components:
       description: Rejected (not capped) when outside 1..100
       schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
   responses:
+    WebhookError:
+      description: Rejected webhook (no signature check passed, body unusable, or receiver not configured); nothing was stored
+      headers:
+        Cache-Control: { $ref: '#/components/headers/NoStore' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WebhookError' }
     BadBody:
       description: Malformed JSON or body that is not valid UTF-8
       content:
@@ -672,6 +719,39 @@ components:
       properties:
         error: { type: string, const: Unprocessable Content }
         details: { type: array, items: { type: string } }
+    WebhookAccepted:
+      type: object
+      additionalProperties: false
+      required: [received, duplicate]
+      properties:
+        received: { type: boolean, const: true }
+        duplicate: { type: boolean }
+    WebhookError:
+      type: object
+      additionalProperties: false
+      required: [error, code]
+      properties:
+        error: { type: string }
+        code:
+          type: string
+          enum: [WEBHOOKS_NOT_CONFIGURED, UNSUPPORTED_MEDIA, TOO_LARGE, INVALID_SIGNATURE, STALE_SIGNATURE, MALFORMED_JSON, INVALID_EVENT]
+    MockPayEvent:
+      type: object
+      required: [id, type]
+      properties:
+        id: { type: string, pattern: '^evt_[A-Za-z0-9_-]{1,60}$' }
+        type: { type: string, maxLength: 64, examples: [payment.succeeded, payment.refunded] }
+        data:
+          $ref: '#/components/schemas/MockPayPayment'
+          description: Required and validated for the payment.* types; for any other type it is stored as sent and ignored
+    MockPayPayment:
+      type: object
+      required: [payment_id, booking_id, amount, currency]
+      properties:
+        payment_id: { type: string, pattern: '^pay_[A-Za-z0-9]{1,48}$' }
+        booking_id: { type: integer, minimum: 1 }
+        amount: { type: integer, minimum: 1, description: Minor currency units }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
     SoldOutError:
       type: object
       additionalProperties: false

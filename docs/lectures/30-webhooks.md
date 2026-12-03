@@ -4,7 +4,7 @@
 - EventHub lecture number: 30 (the course labels this video 29, duplicating the previous lecture's number; owner explicitly requested local number 30).
 - Date: 2026-11-30.
 - Learning status: Complete — explicit owner upload request.
-- Implementation status: Not started / not verified.
+- Implementation status: Awaiting learner review (coding agent evidence appended 2026-12-03; not complete until owner confirmation).
 - Source limitation: The learning session used the published video description and chapter outline, not the full transcript or recording. The explanations, examples, diagrams and assignment below are supplementary engineering material discussed during the session, not verbatim lecture content.
 
 ## Learning objectives
@@ -219,3 +219,105 @@ Deferred: real payment integration, frontend, general-purpose public webhook mar
 ## Implementation evidence (coding agent; pending)
 
 No implementation, tests or benchmarks were performed or verified by the mentor for this lecture. Preserve these notes; append evidence and update implementation status only after demonstrated results and owner confirmation.
+
+## Implementation evidence (coding agent, 2026-12-03)
+
+Status: **awaiting learner review** (not complete until the owner confirms). Environment: Linux, Node v24.22.1, branch `feat/lecture-30-webhooks`, local PostgreSQL 17 and Redis containers from the existing compose setup. Decision: [ADR-028](../decisions/028-webhooks-inbox-outbox.md) (proposed).
+
+**Domain increment (isolated, no booking semantics changed).** Bookings had no payment state and events have no price. Migration `011_webhooks.sql` adds `payment_intents`, a mock-only table with one row per booking (`UNIQUE booking_id`) holding the authoritative amount and currency, with states `pending → paid → refunded`. Rows are created by trusted code only; there is no checkout route. Payment events never touch inventory, so "cannot oversell" holds by construction. This was not demonstrated as a separate race. The migration also adds `webhook_inbox`, `webhook_subscriptions`, `outbox_events`, `webhook_deliveries` and `webhook_attempts`.
+
+**Delivered.**
+- `backend/src/modules/webhooks/`:
+  - `signature.ts`: HMAC-SHA256 over `t.` + raw bytes, `timingSafeEqual`, rotation.
+  - `receiver.ts`: `POST /api/v1/webhooks/mockpay`.
+  - `inbox.ts`: PostgreSQL poller and payment state machine.
+  - `outbox.ts`: materialize and deliver, with leases, backoff and full jitter.
+  - `destination.ts` and `transport.ts`: SSRF policy and a pinned-DNS, bounded POST.
+  - `admin.ts`: trusted subscription and payment helpers.
+  - `mock-provider.ts`.
+  - `worker-main.ts`: `npm run webhooks:worker`.
+- Outbox insert in `PgBookingRepository.book`.
+- Config `parseWebhookConfig`; production refuses `WEBHOOK_ALLOW_LOOPBACK_HTTP`.
+- OpenAPI path plus a contract test.
+- `test/webhooks.test.ts` (26 tests) and `experiments/webhooks-lab.ts`.
+
+**Mock protocol (synthetic, not a real provider's).**
+- Header: `X-MockPay-Signature: t=<unix>,v1=<hex>`.
+- Body: `{id: "evt_…", type, data: {payment_id, booking_id, amount (minor units), currency}}`.
+- Response contract:
+
+| Status | Meaning |
+| --- | --- |
+| 401 | Any signature problem (nothing parsed or stored) |
+| 400 / 422 | Authenticated but unusable body |
+| 413 / 415 | Body or media-type limits |
+| 503 | No secret configured |
+| 200 | Only after the inbox `INSERT … ON CONFLICT DO NOTHING` committed (`duplicate: true` on redelivery) |
+
+Unknown types and unknown or mismatched references are accepted, then ignored or quarantined by the worker.
+
+**Commands and observed results**
+
+| Command | Result |
+| --- | --- |
+| `npm test` (baseline, before changes) | 439/440. The failure was `provider slower than the processing timeout…` in `jobs.test.ts`, the jobs test already recorded as load-sensitive. |
+| `npx tsx … --test test/webhooks.test.ts` | 26/26 pass |
+| `npm test` (first full run with changes) | 465/467. (1) `postgres.test.ts` hard-codes the migration and table list; updated for `011` and the six tables, then 16/16. (2) `jobs.test.ts` `ambiguous send…`: re-run alone 3 times, 17/17 each time, so it is load-sensitive and not caused by this change. |
+| `npm test` (final) | **467/467** |
+| `npm run typecheck` | clean |
+| `npm run api:types && npm run api:check` | Lint valid with no warnings (a first draft's `anyOf: [ref, {}]` raised one warning; replaced). Compat: no breaking changes against the baseline. Contract tests 9/9. |
+
+**Acceptance criteria → evidence (tests in `test/webhooks.test.ts` unless noted)**
+- Valid signed callback durably accepted before 200, with redelivery answering duplicate (one row). Rejected with 401 and nothing stored:
+  - missing, garbage or wrong-secret signature
+  - altered raw bytes (one added space)
+  - timestamp swapped inside the header
+  - expired (−301 s) or future-skewed (+301 s) timestamp
+
+  Signed but unusual whitespace is accepted (the MAC covers bytes). Other rejections: 400 for malformed JSON, 422 for a bad envelope or data, 413 above 8 KiB, 415 for the wrong media type. The previous secret is accepted during rotation. An unconfigured receiver answers 503.
+- Unknown payment → `quarantined/unknown-payment`. Wrong amount, currency or booking → `quarantined/mismatch`. Payment unchanged in every case.
+- Same event 10× concurrently through two receivers (separate pools and listeners), then two workers: one row, one `applied`, payment `paid`. Six distinct event ids for one payment, processed by three concurrent workers: exactly 1 `applied` and 5 `no-op`. Seats changed only by the booking itself.
+- Failure injection:
+  - Before acceptance: 5xx and no row; the retry succeeds.
+  - After the inbox commit, before the response: the retry is a `duplicate`, applied once.
+  - Inside the worker transaction: payment still `pending`, inbox `pending` with attempts 1. A fresh worker on a fresh pool (restart) then applies it.
+- Ordering:
+  - Refund, then a stale success → stays `refunded` (`no-op`).
+  - Refund before success, with the provider lookup (fetched outside the transaction) → `applied-reconciled`; the late success is a `no-op`.
+  - Without a lookup → deferred with backoff (`drain` returns 0 before it is due), then after 3 attempts `quarantined/needs-reconciliation`, payment untouched.
+- Outbox:
+  - A booking rolled back via the existing `afterDecrement` seam leaves no outbox row; a committed one has exactly one (payload without buyer identity).
+  - Two of the organizer's subscribers: A delivered at once, B 503 then retried alone (attempts 1 and 2), the same signed `X-EventHub-Event-Id` on all three requests. Another organizer's subscription gets nothing.
+  - Dispatcher killed after the POST but before recording: the row stays `processing`, and a live lease is not stolen. After lease expiry it is re-sent: 2 HTTP deliveries, 1 subscriber effect (dedup).
+  - Outbox events committed while no dispatcher ran are delivered later.
+- Retries and limits:
+  - 410 → `failed/rejected` after 1 attempt.
+  - 302 → `failed/redirect-not-followed`; the Location target was never contacted.
+  - 500 → `failed/http-500;attempts-exhausted` after 3 attempts.
+  - A hanging subscriber times out at 300 ms while the healthy one is delivered in the same round.
+  - A disabled subscription → `cancelled`.
+  - Backoff with `random = 0.5`, base 1 s and cap 10 s: 500, 1000, 2000, 4000, 5000, 5000 ms. `Retry-After: 7` → 7000 ms, and it is capped.
+- SSRF:
+  - The production policy rejects http, loopback, 10/8, 169.254.169.254, `[::1]`, `[::ffff:127.0.0.1]`, `[::ffff:a9fe:a9fe]`, ULA, link-local, 192.168/16, CGNAT, 0.0.0.0, `localhost`, credentials in the URL and non-http schemes.
+  - The connect-time lookup refuses names resolving to loopback (rebinding) or to a public+private mix. Even the fixture policy refuses a name resolving to 192.168.1.1. Zero requests reached the subscriber.
+  - A subscription stored under the fixture policy is failed as `destination-blocked` by a production-policy dispatcher, never sent.
+- Redaction: captured logs contain `webhook.accepted`, `webhook.rejected` and `webhook.delivery`, but none of the subscription secret, the receiver secret, the URL path or query, or the payment id.
+- Config: short secret, previous-without-current, an out-of-range tolerance, and the fixture flag with `APP_ENV=production` are all rejected.
+
+**Mutation checks (temporary, reverted; `git status` clean of them afterwards).** Removing the outbox insert broke 7 outbox tests. Removing the payment state guard broke 3 tests (distinct-ids invariant and both ordering tests). Removing timestamp freshness broke the 401 test.
+
+**Multi-process lab** (`npm run experiment:webhooks`, test database). Two real `src/server.ts` processes plus one `webhooks:worker` process. Observed output:
+- Same event ×10 alternating between the processes: all 200, created 1, duplicates 9. Distinct event for the same payment: 200. Forged signature: 401. Stale (−600 s): 401.
+- With the worker down: both inbox rows `pending`, payment `pending`, 1 un-materialized outbox event (booking made through API A).
+- Worker started: caught up in about 200 ms. Inbox `applied` and `no-op`, payment `paid`, the subscriber received `evt_1` with a valid signature, delivery `delivered` (204, attempt 1).
+- SIGTERM: `draining_started → step_done ×2 → complete`, exit code 0.
+- 9 worker log lines, 0 containing a secret or the subscriber path.
+- A first lab run timed out because the children loaded `test/setup.ts`, which removes `WEBHOOK_ALLOW_LOOPBACK_HTTP`. The worker then correctly refused the loopback subscriber as `destination-blocked`. The lab now passes the already-prepared environment to its children.
+
+**Limitations and deferred.**
+- The "two instances" in the unit tests are two pools and listeners in one OS process; real separate processes are only in the lab.
+- No real provider, public subscription API, redrive endpoint, or event-log replay.
+- Subscription secrets are plain text in PostgreSQL (learning simplification, see ADR-028).
+- The SSRF defense is application-level only (no network egress rules).
+- No load or latency measurements were taken.
+- The learner's open question (instance A commits then crashes; how does B know, and is Redis enough?) is answered by the code (PostgreSQL inbox primary key plus a transactional effect) but still needs the learner's own answer.
