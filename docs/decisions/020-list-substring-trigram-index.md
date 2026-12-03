@@ -1,6 +1,6 @@
 # ADR-020: Trigram index for the list filter `q`
 
-Status: Proposed (awaiting owner confirmation)
+Status: Accepted (owner approved 2026-12-03)
 Date: 2026-11-26
 Related lecture: [21 — Backend Scaling & Performance (Part 1)](../lectures/21-backend-scaling-performance.md)
 

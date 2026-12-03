@@ -1,6 +1,6 @@
 # ADR-021: Shared PostgreSQL sessions and a trusted-proxy client address (horizontal scaling)
 
-Status: Proposed (awaiting owner confirmation)
+Status: Accepted (owner approved 2026-12-03)
 Date: 2026-11-26
 Related lecture: [22 — Backend Scaling & Performance (Part 2)](../lectures/22-backend-scaling-performance-part2.md)
 
