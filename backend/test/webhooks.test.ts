@@ -105,7 +105,7 @@ test("unauthenticated or tampered callbacks are 401 and leave no trace", async (
     ["altered raw bytes", provider.send(url(), Buffer.from(raw.toString().replace(":", ": ")), { signature: provider.sign(raw, now) }), "INVALID_SIGNATURE"],
     ["timestamp swapped", provider.send(url(), raw, { signature: provider.sign(raw, now - 1000).replace(/t=\d+/, `t=${now}`) }), "INVALID_SIGNATURE"],
     ["expired", provider.send(url(), raw, { timestampSec: now - 301 }), "STALE_SIGNATURE"],
-    ["future skew", provider.send(url(), raw, { timestampSec: now + 301 }), "STALE_SIGNATURE"],
+    ["future skew", provider.send(url(), raw, { timestampSec: now + 305 }), "STALE_SIGNATURE"], // margin: the server clock may tick into the next second
   ];
   for (const [name, pending, code] of cases) {
     const r = await pending;

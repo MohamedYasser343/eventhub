@@ -173,6 +173,7 @@ Status: **awaiting learner review** (not confirmed by the owner). Environment: L
 - Bugs exposed by CI, each fixed and tested:
   - The webhook inbox compared a microsecond `DEFAULT now()` with a millisecond JS clock, so a just-received row was "not yet due". A local probe reproduced this in 1820 of 2000 iterations. A new deterministic test fails without the fix.
   - The jobs test helper read the job snapshot before its state (a race).
+  - A later docs-only run (47102568735) failed the webhook `future skew` case: `now + 301` s became 300 s when the server clock ticked into the next second. The test margin is now 305 s (test-only).
 
 **CI runs on GitHub** (repository `MohamedYasser343/eventhub`, branch `feat/lecture-31-devops`)
 | Run | Commit | Result |
