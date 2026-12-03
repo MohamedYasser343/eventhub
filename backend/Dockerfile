@@ -20,7 +20,13 @@ ENV NODE_ENV=production
 # Lecture 28: bind all interfaces inside the container (the default 127.0.0.1 is unreachable through a published port).
 ENV HOST=0.0.0.0
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# Production deps only; then REMOVE the package managers: nothing runs npm/yarn at runtime, and the first CI scan
+# found 19 HIGH CVEs in npm's bundled `tar` alone. `apk upgrade` applies Alpine security fixes released after the
+# pinned base digest (7 HIGH in busybox/openssl on the first scan); bumping the base digest is the cleaner long-term fix.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && apk upgrade --no-cache
 COPY --from=build /app/dist ./dist
 # dist/db/migrate.js resolves ../../migrations/ -> /app/migrations (same depth as src/db/migrate.ts).
 COPY migrations ./migrations
