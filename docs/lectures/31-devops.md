@@ -83,7 +83,6 @@ Source code, dependency packages, CI actions, build tools, base images and artif
 ## Discussion and misconceptions
 The owner corrected lecture numbering: Webhooks is playlist position 30; this DevOps session is position 31. No additional conceptual learner answers were recorded.
 
-Unanswered design question posed during the session: three healthy instances, passing CI and rolling deployment, but customers are charged twice. Kubernetes may observe healthy processes while business behavior is wrong; probes cannot prove payment correctness; a rollback stops further bad behavior if compatible but does not reverse previous charges. Business-invariant tests, mock idempotency checks, canary metrics and a reconciliation/compensation process reduce risk. This is a conceptual scenario only; EventHub uses simulated payments.
 
 ## Key takeaways and references
 - Choose the simplest operational platform that meets the actual requirements.
@@ -157,7 +156,7 @@ No implementation or tests were executed in this documentation session.
 
 ## Implementation evidence (coding agent, 2026-12-03)
 
-Status: **complete — owner confirmed 2026-12-03** (PR #30, merged as `2009032`). The duplicate-charge design question is still not answered by the learner. Environment: Linux, Docker 29.10.0, Compose v5.8.0, Node v24.22.1 on the host and v24.23.0 in the image. Branch `feat/lecture-31-devops`. Decision: [ADR-029](../decisions/029-delivery-pipeline-and-release-gates.md) (accepted 2026-12-03). Operating procedure: [deploy runbook](../runbooks/deploy.md). Owner choices made on 2026-12-03: publish to GHCR from CI; document branch protection rather than apply it; pulling `aquasec/trivy` and `registry:2` was approved.
+Status: **complete — owner confirmed 2026-12-03** (PR #30, merged as `2009032`). Environment: Linux, Docker 29.10.0, Compose v5.8.0, Node v24.22.1 on the host and v24.23.0 in the image. Branch `feat/lecture-31-devops`. Decision: [ADR-029](../decisions/029-delivery-pipeline-and-release-gates.md) (accepted 2026-12-03). Operating procedure: [deploy runbook](../runbooks/deploy.md). Owner choices made on 2026-12-03: publish to GHCR from CI; document branch protection rather than apply it; pulling `aquasec/trivy` and `registry:2` was approved.
 
 **What changed**
 - `backend/Dockerfile`: multi-stage. A tsc build stage (`tsconfig.build.json`, `rewriteRelativeImportExtensions`); the runtime has only compiled `dist/`, migrations and production dependencies. npm, yarn and corepack are removed. `apk upgrade` is applied, the base is pinned by digest, it runs as non-root `node`, and it carries an OCI revision label. The default command is the API; the other roles are explicit commands.
