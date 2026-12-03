@@ -222,7 +222,7 @@ No implementation, tests or benchmarks were performed or verified by the mentor 
 
 ## Implementation evidence (coding agent, 2026-12-03)
 
-Status: **complete — owner confirmed 2026-12-03** (PR #29). The learner's answer to the open cross-instance/Redis question is still not recorded. Environment: Linux, Node v24.22.1, branch `feat/lecture-30-webhooks`, local PostgreSQL 17 and Redis containers from the existing compose setup. Decision: [ADR-028](../decisions/028-webhooks-inbox-outbox.md) (proposed).
+Status: **complete — owner confirmed 2026-12-03** (PR #29). The learner's answer to the open cross-instance/Redis question is still not recorded. Environment: Linux, Node v24.22.1, branch `feat/lecture-30-webhooks`, local PostgreSQL 17 and Redis containers from the existing compose setup. Decision: [ADR-028](../decisions/028-webhooks-inbox-outbox.md) (accepted 2026-12-03).
 
 **Domain increment (isolated, no booking semantics changed).** Bookings had no payment state and events have no price. Migration `011_webhooks.sql` adds `payment_intents`, a mock-only table with one row per booking (`UNIQUE booking_id`) holding the authoritative amount and currency, with states `pending → paid → refunded`. Rows are created by trusted code only; there is no checkout route. Payment events never touch inventory, so "cannot oversell" holds by construction. This was not demonstrated as a separate race. The migration also adds `webhook_inbox`, `webhook_subscriptions`, `outbox_events`, `webhook_deliveries` and `webhook_attempts`.
 
