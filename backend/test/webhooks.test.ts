@@ -515,3 +515,14 @@ test("config: secret length, rotation pairing and the fixture flag are validated
   assert.throws(() => parseWebhookConfig({ ...base, APP_ENV: "production", WEBHOOK_ALLOW_LOOPBACK_HTTP: "1" }), /must be 0 when APP_ENV=production/);
   assert.throws(() => parseWebhookConfig({ ...base, WEBHOOK_TOLERANCE_SECONDS: "5" }), ConfigError);
 });
+
+test("a row received earlier in the same millisecond is due (microsecond column vs millisecond clock)", async () => {
+  // DEFAULT now() stores microseconds; the processor's clock has millisecond resolution (lecture 31 CI finding).
+  await pool.query(
+    `INSERT INTO webhook_inbox (provider, event_id, event_type, payload, next_attempt_at)
+     VALUES ('mockpay', 'evt_same_ms', 'account.updated', '{}', '2026-01-01T00:00:00.000500Z')`,
+  );
+  const claimed = await new InboxProcessor(pool, { now: () => Date.parse("2026-01-01T00:00:00.000Z") }).processOne();
+  assert.equal(claimed, true);
+  assert.equal((await inboxRow("evt_same_ms"))?.status, "processed");
+});
