@@ -262,6 +262,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/mockpay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a signed mock payment event (stored durably, then acknowledged)
+         * @description Server-to-server callback from the local MOCK provider (synthetic schema, not a real provider's).
+         *     Authenticated by `X-MockPay-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256("<t>." + raw body)>`,
+         *     not by a session. The signature is verified over the raw bytes BEFORE the body is parsed; the
+         *     signed timestamp must be within the configured tolerance (default 300 s, both directions).
+         *     200 is sent only after the event is committed to the inbox; a redelivered event id answers 200
+         *     with `duplicate: true`. Processing is asynchronous (webhooks worker). Unknown event types and
+         *     unknown/mismatched payment references are accepted and later ignored/quarantined.
+         */
+        post: operations["receiveMockPayWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -381,6 +407,33 @@ export interface components {
             error: "Unprocessable Content";
             details: string[];
         };
+        WebhookAccepted: {
+            /** @constant */
+            received: true;
+            duplicate: boolean;
+        };
+        WebhookError: {
+            error: string;
+            /** @enum {string} */
+            code: "WEBHOOKS_NOT_CONFIGURED" | "UNSUPPORTED_MEDIA" | "TOO_LARGE" | "INVALID_SIGNATURE" | "STALE_SIGNATURE" | "MALFORMED_JSON" | "INVALID_EVENT";
+        };
+        MockPayEvent: {
+            id: string;
+            /**
+             * @example payment.succeeded
+             * @example payment.refunded
+             */
+            type: string;
+            /** @description Required and validated for the payment.* types; for any other type it is stored as sent and ignored */
+            data?: components["schemas"]["MockPayPayment"];
+        };
+        MockPayPayment: {
+            payment_id: string;
+            booking_id: number;
+            /** @description Minor currency units */
+            amount: number;
+            currency: string;
+        };
         SoldOutError: {
             /** @constant */
             error: "Conflict";
@@ -390,6 +443,16 @@ export interface components {
         };
     };
     responses: {
+        /** @description Rejected webhook (no signature check passed, body unusable, or receiver not configured); nothing was stored */
+        WebhookError: {
+            headers: {
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["WebhookError"];
+            };
+        };
         /** @description Malformed JSON or body that is not valid UTF-8 */
         BadBody: {
             headers: {
@@ -1024,6 +1087,39 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    receiveMockPayWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-MockPay-Signature": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MockPayEvent"];
+            };
+        };
+        responses: {
+            /** @description Durably accepted (or already accepted) */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAccepted"];
+                };
+            };
+            400: components["responses"]["WebhookError"];
+            401: components["responses"]["WebhookError"];
+            413: components["responses"]["WebhookError"];
+            415: components["responses"]["WebhookError"];
+            422: components["responses"]["WebhookError"];
+            503: components["responses"]["WebhookError"];
         };
     };
 }

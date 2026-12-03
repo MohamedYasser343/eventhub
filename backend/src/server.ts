@@ -6,7 +6,7 @@ import type { Query, Registrar } from "./router.ts";
 import { AuthService, ticketsByUser } from "./auth.ts";
 import { pool } from "./db/pool.ts";
 import { cache, cacheTtlSeconds } from "./cache.ts";
-import { loadConfig, parseCacheConfig, parseRealtimeConfig, parseServerConfig, parseStorageConfig } from "./config.ts";
+import { loadConfig, parseCacheConfig, parseRealtimeConfig, parseServerConfig, parseStorageConfig, parseWebhookConfig } from "./config.ts";
 import { seedDemo } from "./db/seed.ts";
 import { PgUserRepository } from "./modules/auth/user-repository.ts";
 import { PgWindowLimiter } from "./modules/auth/pg-limiter.ts";
@@ -48,6 +48,7 @@ import { RedisBroker } from "./realtime/redis-broker.ts";
 import { createStreamController } from "./realtime/controller.ts";
 import { UploadService } from "./modules/assets/uploads.ts";
 import { createUploadsController } from "./modules/assets/uploads-controller.ts";
+import { createMockPayReceiver } from "./modules/webhooks/receiver.ts";
 
 export type { EventItem, RouteContext };
 export { logSink }; // moved to observability/logger.ts in lecture 18; still importable from here
@@ -103,6 +104,10 @@ export const uploadService = new UploadService(eventService, assetRepository, ob
   leaseSeconds: 30,
 });
 const uploadsCtl = createUploadsController(uploadService);
+// Lecture 30: signed callbacks from the MOCK payment provider are stored durably, then acknowledged. The
+// worker (npm run webhooks:worker) applies them. Without MOCKPAY_WEBHOOK_SECRET the route answers 503.
+const webhookConfig = loadConfig(parseWebhookConfig);
+const mockPayReceiver = createMockPayReceiver({ pool, secrets: webhookConfig.mockPaySecrets, toleranceSec: webhookConfig.toleranceSec });
 const accountService = new AccountService(auth);
 const protect = createProtect(auth);
 const eventsCtl = createEventsController(eventService);
@@ -229,6 +234,7 @@ function registerEventRoutes(r: Registrar<AppHandler>, v1: boolean): void {
     r.add("OPTIONS", "/events/:id/stream", optionsHandler, ID);
     r.add("POST", "/events/:id/bookings", protect(bookingsCtl.create), ID);
     r.add("OPTIONS", "/events/:id/bookings", optionsHandler, ID);
+    r.add("POST", "/webhooks/mockpay", mockPayReceiver); // authenticated by its HMAC signature, not a session
     r.add("POST", "/bookings", bookingStub);
     r.add("OPTIONS", "/bookings", optionsHandler);
   }

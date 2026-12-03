@@ -44,3 +44,8 @@ if (s3Endpoint) {
 } else {
   for (const k of ["S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET"]) delete process.env[k];
 }
+
+// Lecture 30: a fixed SYNTHETIC receiver secret, so the suite never depends on (or reveals) a developer's value.
+process.env["MOCKPAY_WEBHOOK_SECRET"] = "test-only-mockpay-secret-0123456789abcdef";
+delete process.env["MOCKPAY_WEBHOOK_SECRET_PREVIOUS"];
+delete process.env["WEBHOOK_ALLOW_LOOPBACK_HTTP"];
